@@ -13,7 +13,7 @@ logger = logging.getLogger("yenecut.config")
 @dataclass(frozen=True)
 class Settings:
     app_name: str = "YeneCut AI Engine"
-    app_version: str = "0.1.0"
+    app_version: str = "0.2.0"
     host: str = "127.0.0.1"
     port: int = 8765
     token: str = ""
