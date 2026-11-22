@@ -51,7 +51,12 @@ async def _run_transcription(job, request: TranscriptionRequest) -> dict:
         device = request.device or settings.device
         compute_type = request.compute_type or settings.compute_type
         recognizer = create_recognizer(request.model_size, device, compute_type, str(settings.model_dir))
-        language, segments = recognizer.transcribe(prepared_path, request.language, request.word_timestamps)
+        language, segments = recognizer.transcribe_chunked(
+            prepared_path,
+            request.language,
+            request.word_timestamps,
+            chunk_length_seconds=request.chunk_length_seconds,
+        )
         job.progress = 0.8
         corrected_segments = []
         for segment in segments:
