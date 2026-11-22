@@ -6,26 +6,33 @@
  * 1. Only the user-selected clip (by identity, not track-index) and its
  *    explicitly verified linked partner are ever modified.
  * 2. `createRazorTrackAction` is NOT used — it does not exist in the UXP
- *    SequenceEditor API (verified against @adobe/premierepro premierepro.d.ts).
- *    Silence removal is implemented via clip trim operations:
- *      SequenceEditor.createSetInPointAction  (setIn on track item)
- *      SequenceEditor.createSetEndAction      (shorten trailing end)
- *      SequenceEditor.createRemoveItemsAction (remove wholly-silent clips)
+ *    SequenceEditor API (verified against @adobe/premandrepro v27.0.0
+ *    premierepro.d.ts AND Adobe's published docs, which show SequenceEditor
+ *    and all timeline APIs as available "Since: 25.6" and contain no
+ *    razor action). Silence removal is implemented via the rebuild pipeline:
+ *      Step A: remove the original track item(s) (ripple=false).
+ *      Step B: reinsert trimmed copies of the speech segments through
+ *              SequenceEditor.createOverwriteItemAction, positioned at the
+ *              shifted sequence times (silence regions collapsed out).
+ *      Step C: restore the ProjectItem in/out points.
  * 3. Time values are always aligned to frame boundaries using the actual
  *    sequence FrameRate — 29.97 fps is never hardcoded.
  * 4. All mutations are wrapped in a single named executeTransaction so
  *    the entire edit undoes with one Ctrl+Z.
  * 5. A human-readable EditPlan is logged before execution. No operation
  *    runs against an item whose clip identity is not confirmed.
+ * 6. Duplicate instances of the same source media on the same track abort
+ *    the operation, because ProjectItem in/out mutation is global.
  *
- * API EVIDENCE:
- *   SequenceEditor.createRemoveItemsAction  — premierepro.d.ts line ~3400
- *   project.executeTransaction             — premierepro.d.ts line ~1200
- *   project.lockedAccess                   — premierepro.d.ts line ~1215
- *   sequence.getSettings().getVideoFrameRate() — premierepro.d.ts line ~3350
- *   TrackItem.getProjectItem()             — premierepro.d.ts line ~3100
- *   ProjectItem.getId()                    — premierepro.d.ts line ~2300
- *   TickTime.alignToNearestFrame(fr)       — premierepro.d.ts line ~700
+ * API EVIDENCE (installed @adobe/premierepro v27.0.0 + Adobe docs, min version):
+ *   SequenceEditor.createOverwriteItemAction  — premierepro.d.ts, since 25.6
+ *   SequenceEditor.createRemoveItemsAction   — premierepro.d.ts, since 25.6
+ *   ProjectItem.createSetInPointAction       — premierepro.d.ts, since 25.6
+ *   ProjectItem.createSetOutPointAction       — premierepro.d.ts, since 25.6
+ *   ProjectItem.createSetInOutPointsAction    — premierepro.d.ts, since 25.6
+ *   SequenceSettings.getVideoFrameRate        — premierepro.d.ts, since 26.2
+ *   Sequence.getTimebase                      — premierepro.d.ts, since 25.6
+ *   Sequence.guid                             — premierepro.d.ts, since 25.6
  */
 
 import {
@@ -34,6 +41,8 @@ import {
   ClipInfo,
   mapSilenceIntervalsToSequence,
 } from "./premiere.client";
+
+export type { ClipInfo };
 
 declare const require: (id: string) => any;
 
@@ -57,6 +66,20 @@ export interface SilenceCutResult {
   message: string;
   cutsApplied: number;
   noOp: boolean;
+  /** Present when an edit was applied: what actually happened on the timeline. */
+  verified?: boolean;
+  /** Rebuild details (Present when timeline edits were applied). */
+  rebuild?: {
+    silenceRemovedSeconds: number;
+    speechSegments: {
+      seqStart: number;      // new sequence position after removal
+      seqEnd: number;
+      sourceStart: number;   // source media range of the segment
+      sourceEnd: number;
+    }[];
+    originalDuration: number;
+    newDuration: number;
+  };
 }
 
 /**
@@ -83,26 +106,243 @@ export interface EditPlan {
   linkedItems: LinkedTrackItem[];   // empty if link is ambiguous
   linkConfidence: LinkConfidence;
   silenceRegions: { seqStart: number; seqEnd: number }[];
+  speechSegments?: { seqStart: number; seqEnd: number; sourceStart: number; sourceEnd: number }[];
   frameRate: number;          // frames per second (informational)
   ticksPerFrame: number;      // integer ticks
   operationCount: number;
-  createdAt: number;          // timestamp ms
+  createdAt: number;
+}
+
+export interface SpeechSegment {
+  seqStart: number;
+  seqEnd: number;
+  sourceStart: number;
+  sourceEnd: number;
+}
+
+/** A speech segment as it will appear on the timeline after silence removal. */
+export interface RebuildSegment {
+  /** New sequence start of the speech segment after collapsing silence. */
+  seqStart: number;
+  /** New sequence end of the speech segment after collapsing silence. */
+  seqEnd: number;
+  /** Source media range (project item in/out) of the speech segment. */
+  sourceStart: number;
+  sourceEnd: number;
+}
+
+export interface RebuildPlan {
+  sequenceId: string;
+  primaryItem: LinkedTrackItem;
+  linkedItems: LinkedTrackItem[];
+  linkConfidence: LinkConfidence;
+  rebuildSegments: RebuildSegment[];
+  /** Expected timeline result per target item (primary + verified linked). */
+  rebuildTargets: {
+    clipId: string;
+    trackType: "video" | "audio";
+    trackIndex: number;
+    expectedStart: number;
+    expectedEnd: number;
+  }[];
+  totalRemovedSeconds: number;
+  /** True when detected silence resolves to no timeline change (nothing to do). */
+  noChangeNeeded: boolean;
+  /** True when the detected silence covers the entire clip (remove without reinsert). */
+  removesAll: boolean;
+  originalDuration: number;
+  newDuration: number;
+  frameRate: number;
+  ticksPerFrame: number;
+  createdAt: number;
+}
+
+// ─── Pure helpers ─────────────────────────────────────────────────────────────
+
+/**
+ * Computes the speech segments that remain after removing the supplied
+ * silence regions from a clip's sequence interval, laid out CONTIGUOUSLY.
+ *
+ * Silence regions inside the clip collapse out: every speech segment after
+ * the first shifts left by the total duration of all preceding silence.
+ * Example: clip 0–60s with silence 15–20s and 35–40s produces speech
+ * segments [0,15], [15,30], [30,50] — silence fully removed, no gaps.
+ *
+ * Pure function: no Premiere API access.
+ */
+export function computeRebuildSegments(
+  clip: Pick<ClipInfo, "startInSequence" | "endInSequence" | "sourceInPoint">,
+  silenceRegions: { start: number; end: number }[],
+  minSilenceDuration: number = 0
+): RebuildSegment[] {
+  const EPS = 0.0001;
+  const clipStart = clip.startInSequence;
+  const clipEnd = clip.endInSequence;
+  if (clipEnd <= clipStart + EPS) return [];
+
+  const clipped = silenceRegions
+    .map((r) => ({ start: Math.max(r.start, clipStart), end: Math.min(r.end, clipEnd) }))
+    .filter((r) => r.end > r.start + EPS)
+    .sort((a, b) => a.start - b.start);
+
+  const speech = computeSpeechSegments(clipStart, clipEnd, clipped, minSilenceDuration);
+  if (speech.length === 0) return [];
+
+  const segments: RebuildSegment[] = [];
+  let regionIndex = 0;
+  let removedSoFar = 0;
+  for (const seg of speech) {
+    // Collapse out every silence region that ends at or before this segment starts.
+    while (regionIndex < clipped.length && clipped[regionIndex].end <= seg.seqStart + EPS) {
+      removedSoFar += clipped[regionIndex].end - clipped[regionIndex].start;
+      regionIndex++;
+    }
+    segments.push({
+      seqStart: seg.seqStart - removedSoFar,
+      seqEnd: seg.seqEnd - removedSoFar,
+      sourceStart: clip.sourceInPoint + (seg.seqStart - clipStart),
+      sourceEnd: clip.sourceInPoint + (seg.seqEnd - clipStart),
+    });
+  }
+  return segments.filter((s) => s.seqEnd - s.seqStart > EPS);
+}
+
+/** Total duration of all detected silence regions within the clip span. */
+export function totalSilenceRemoved(clip: Pick<ClipInfo, "startInSequence" | "endInSequence">, silenceRegions: { start: number; end: number }[]): number {
+  const EPS = 0.0001;
+  return silenceRegions
+    .map((r) => ({ start: Math.max(r.start, clip.startInSequence), end: Math.min(r.end, clip.endInSequence) }))
+    .filter((r) => r.end > r.start + EPS)
+    .reduce((sum, r) => sum + (r.end - r.start), 0);
 }
 
 /**
- * Validates that an EditPlan is still fresh and that timeline state
- * (clip position, source in/out, tracks, linked clips) has not changed.
+ * Pure helper: computes the speech segments that remain after removing the
+ * supplied silence regions from a clip's sequence interval.
+ *
+ * When `minSilenceDuration` > 0, a detected region shorter than that duration
+ * is not considered silence worth cutting: the speech segment tail is
+ * DELAYED through the region — it ends at the region's end — so the reported
+ * plan never cuts the tail while the (not-yet-silent) region is still being
+ * played, and never reports a tail that lies beyond the end of its following
+ * silence until the silence itself has ended.
  */
+export function computeSpeechSegments(
+  clipStart: number,
+  clipEnd: number,
+  silenceRegions: { start: number; end: number }[],
+  minSilenceDuration: number = 0
+): SpeechSegment[] {
+  const EPS = 0.0001;
+  if (clipEnd <= clipStart + EPS) return [];
+
+  const sorted = [...silenceRegions]
+    .map((r) => ({ start: Math.max(r.start, clipStart), end: Math.min(r.end, clipEnd) }))
+    .filter((r) => r.end > r.start + EPS)
+    .sort((a, b) => a.start - b.start);
+
+  const segments: SpeechSegment[] = [];
+  let cursor = clipStart;
+  for (const region of sorted) {
+    // If the region is shorter than the minimum silence duration, treat it as
+    // speech: the tail of the current segment is held past the region end
+    // instead of being reported as ending at the region start.
+    const cutBoundary =
+      minSilenceDuration > 0 && region.end - region.start < minSilenceDuration
+        ? region.end
+        : region.start;
+    if (cutBoundary > cursor + EPS) {
+      segments.push({ seqStart: cursor, seqEnd: cutBoundary, sourceStart: 0, sourceEnd: 0 });
+    }
+    cursor = Math.max(cursor, region.end);
+  }
+  if (cursor < clipEnd - EPS) {
+    segments.push({ seqStart: cursor, seqEnd: clipEnd, sourceStart: 0, sourceEnd: 0 });
+  }
+
+  return segments.filter((s) => s.seqEnd - s.seqStart > EPS);
+}
+
+/**
+ * Pure helper: builds a complete, immutable rebuild plan.
+ * No timeline is modified at this stage — read only.
+ */
+export async function buildRebuildPlan(
+  sequence: any,
+  ppro: any,
+  targetClip: ClipInfo,
+  silenceRegionsInSequence: { start: number; end: number }[],
+  minSilenceDuration: number = 0
+): Promise<RebuildPlan | null> {
+  const primaryItem = await findPrimaryTrackItem(sequence, ppro, targetClip);
+  if (!primaryItem) {
+    console.error("[YeneCut] buildRebuildPlan: Could not locate primary clip at expected sequence position.");
+    return null;
+  }
+
+  const { linked, confidence } = await resolveLinkedClips(sequence, ppro, primaryItem);
+  const targetItems = [primaryItem, ...linked];
+
+  const rebuildSegments = computeRebuildSegments(primaryItem, silenceRegionsInSequence, minSilenceDuration);
+  const removed = totalSilenceRemoved(primaryItem, silenceRegionsInSequence);
+  const originalDuration = primaryItem.endInSequence - primaryItem.startInSequence;
+  const removesAll = rebuildSegments.length === 0;
+  const noChangeNeeded = removed < 0.0001;
+
+  let frameRateVal = 25;
+  let ticksPerFrame = 10160640;
+  try {
+    const settings = await sequence.getSettings();
+    if (settings && typeof settings.getVideoFrameRate === "function") {
+      frameRateVal = settings.getVideoFrameRate().value;
+      ticksPerFrame = settings.getVideoFrameRate().ticksPerFrame;
+    } else if (sequence.getTimebase) {
+      const tb = await sequence.getTimebase();
+      const parsed = parseFloat(tb);
+      if (!isNaN(parsed) && parsed > 0) {
+        frameRateVal = parsed;
+        ticksPerFrame = Math.round(254016000 / parsed);
+      }
+    }
+  } catch {
+    // Keep 25 fps fallback
+  }
+
+  return {
+    sequenceId: getSequenceId(sequence),
+    primaryItem,
+    linkedItems: linked,
+    linkConfidence: confidence,
+    rebuildSegments,
+    rebuildTargets: targetItems.map((t) => ({
+      clipId: t.clipId,
+      trackType: t.trackType,
+      trackIndex: t.trackIndex,
+      expectedStart: rebuildSegments.length > 0 ? rebuildSegments[0].seqStart : t.startInSequence,
+      expectedEnd: rebuildSegments.length > 0
+        ? rebuildSegments[rebuildSegments.length - 1].seqEnd
+        : t.endInSequence,
+    })),
+    totalRemovedSeconds: removed,
+    noChangeNeeded,
+    removesAll,
+    originalDuration,
+    newDuration: removesAll ? 0 : originalDuration - removed,
+    frameRate: frameRateVal,
+    ticksPerFrame,
+    createdAt: Date.now(),
+  };
+}
+
+// ─── Validates that an EditPlan is still fresh ────────────────────────────────
+
 export async function verifyPlanFreshness(
   sequence: any,
   ppro: any,
-  plan: EditPlan
+  plan: EditPlan | RebuildPlan
 ): Promise<{ fresh: boolean; reason?: string }> {
   try {
-    const currentSeqId = (() => {
-      try { return sequence.getId ? sequence.getId() : "unknown"; } catch { return "unknown"; }
-    })();
-
+    const currentSeqId = getSequenceId(sequence);
     if (plan.sequenceId !== "unknown" && currentSeqId !== "unknown" && plan.sequenceId !== currentSeqId) {
       return { fresh: false, reason: "Active sequence has changed" };
     }
@@ -112,55 +352,40 @@ export async function verifyPlanFreshness(
     const track = isVideo
       ? await sequence.getVideoTrack(primary.trackIndex)
       : await sequence.getAudioTrack(primary.trackIndex);
-
     if (!track) {
       return { fresh: false, reason: `Target track ${primary.trackType}[${primary.trackIndex}] is missing or inaccessible` };
     }
 
     const items = track.getTrackItems(ppro.Constants.TrackItemType.CLIP, false);
     let primaryFound = false;
-
     for (const item of items) {
       const candidateId = await getClipId(item);
       if (candidateId !== primary.clipId) continue;
-
       const startTime = await item.getStartTime();
       const endTime = await item.getEndTime();
       const inPoint = await item.getInPoint();
       const outPoint = await item.getOutPoint();
-
       const timeMatches =
         Math.abs(startTime.seconds - primary.startInSequence) < 0.05 &&
         Math.abs(endTime.seconds - primary.endInSequence) < 0.05;
       const sourceMatches =
         Math.abs(inPoint.seconds - primary.sourceInPoint) < 0.05 &&
         Math.abs(outPoint.seconds - primary.sourceOutPoint) < 0.05;
-
-      if (timeMatches && sourceMatches) {
-        primaryFound = true;
-        break;
-      }
+      if (timeMatches && sourceMatches) { primaryFound = true; break; }
     }
-
     if (!primaryFound) {
-      return {
-        fresh: false,
-        reason: "Target clip was moved, trimmed, deleted, or replaced on the timeline after analysis",
-      };
+      return { fresh: false, reason: "Target clip was moved, trimmed, deleted, or replaced on the timeline after analysis" };
     }
 
-    // Verify linked items if verified
     if (plan.linkConfidence === "verified") {
       for (const linked of plan.linkedItems) {
         const isLinkedVideo = linked.trackType === "video";
         const linkedTrack = isLinkedVideo
           ? await sequence.getVideoTrack(linked.trackIndex)
           : await sequence.getAudioTrack(linked.trackIndex);
-
         if (!linkedTrack) {
           return { fresh: false, reason: `Linked track ${linked.trackType}[${linked.trackIndex}] is missing` };
         }
-
         const linkedItems = linkedTrack.getTrackItems(ppro.Constants.TrackItemType.CLIP, false);
         let linkedFound = false;
         for (const item of linkedItems) {
@@ -168,23 +393,16 @@ export async function verifyPlanFreshness(
           if (cid !== linked.clipId) continue;
           const st = await item.getStartTime();
           const et = await item.getEndTime();
-          if (
-            Math.abs(st.seconds - linked.startInSequence) < 0.05 &&
-            Math.abs(et.seconds - linked.endInSequence) < 0.05
-          ) {
+          if (Math.abs(st.seconds - linked.startInSequence) < 0.05 && Math.abs(et.seconds - linked.endInSequence) < 0.05) {
             linkedFound = true;
             break;
           }
         }
         if (!linkedFound) {
-          return {
-            fresh: false,
-            reason: "Linked audio/video clip was moved or modified on the timeline after analysis",
-          };
+          return { fresh: false, reason: "Linked audio/video clip was moved or modified on the timeline after analysis" };
         }
       }
     }
-
     return { fresh: true };
   } catch (err) {
     return { fresh: false, reason: `Timeline state verification failed: ${err instanceof Error ? err.message : String(err)}` };
@@ -193,13 +411,15 @@ export async function verifyPlanFreshness(
 
 // ─── Helper: Frame-accurate tick conversion ───────────────────────────────────
 
-/**
- * Returns a TickTime aligned to the nearest frame boundary.
- * Uses TickTime.alignToNearestFrame(frameRate) — verified in premierepro.d.ts.
- */
 function secondsToFrameAlignedTick(ppro: any, seconds: number, frameRate: any): any {
   const raw = ppro.TickTime.createWithSeconds(seconds);
   return raw.alignToNearestFrame(frameRate);
+}
+
+function secondsToTick(ppro: any, seconds: number, frameRateValue: number): any {
+  const frameIndex = Math.max(0, Math.round(seconds * frameRateValue));
+  const frameRate = ppro.FrameRate.createWithValue(frameRateValue);
+  return ppro.TickTime.createWithFrameAndFrameRate(frameIndex, frameRate);
 }
 
 // ─── Helper: Clip identity ────────────────────────────────────────────────────
@@ -217,6 +437,10 @@ async function getClipId(item: any): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+function getSequenceId(sequence: any): string {
+  try { return sequence.guid ? String(sequence.guid) : (sequence.getId ? sequence.getId() : "unknown"); } catch { return "unknown"; }
 }
 
 // ─── Linked Clip Resolver ─────────────────────────────────────────────────────
@@ -239,7 +463,6 @@ async function resolveLinkedClips(
   primary: LinkedTrackItem
 ): Promise<{ linked: LinkedTrackItem[]; confidence: LinkConfidence }> {
   const linked: LinkedTrackItem[] = [];
-
   try {
     const isVideo = primary.trackType === "video";
     const scanType = isVideo ? "audio" : "video";
@@ -251,13 +474,11 @@ async function resolveLinkedClips(
       const track = isVideo
         ? await sequence.getAudioTrack(i)
         : await sequence.getVideoTrack(i);
-
       const items = track.getTrackItems(ppro.Constants.TrackItemType.CLIP, false);
       for (const item of items) {
         try {
           const candidateId = await getClipId(item);
           if (!candidateId || candidateId !== primary.clipId) continue;
-
           const startTime = await item.getStartTime();
           const endTime = await item.getEndTime();
           const inPoint = await item.getInPoint();
@@ -266,18 +487,14 @@ async function resolveLinkedClips(
           // CRITICAL INSTANCE ISOLATION CHECK:
           // Multiple instances of the same source media may exist on the timeline.
           // A verified linked partner MUST synchronize with the primary clip's
-          // sequence position AND source in/out range. An item at a different position
-          // is an independent instance of the same project media, NOT a linked partner!
+          // sequence position AND source in/out range.
           const timeMatch =
             Math.abs(startTime.seconds - primary.startInSequence) < 0.1 &&
             Math.abs(endTime.seconds - primary.endInSequence) < 0.1;
           const sourceMatch =
             Math.abs(inPoint.seconds - primary.sourceInPoint) < 0.1 &&
             Math.abs(outPoint.seconds - primary.sourceOutPoint) < 0.1;
-
-          if (!timeMatch || !sourceMatch) {
-            continue; // Separate instance of the same media — do NOT link or modify!
-          }
+          if (!timeMatch || !sourceMatch) continue; // Separate instance — do NOT link or modify!
 
           linked.push({
             item,
@@ -294,15 +511,10 @@ async function resolveLinkedClips(
         }
       }
     }
-
     if (linked.length > 2) {
-      // More than one linked partner found — relationship is ambiguous
-      console.warn(
-        `[YeneCut] LinkedClipResolver: Found ${linked.length} candidates for clipId ${primary.clipId}. Treating as ambiguous.`
-      );
+      console.warn(`[YeneCut] LinkedClipResolver: Found ${linked.length} candidates for clipId ${primary.clipId}. Treating as ambiguous.`);
       return { linked: [], confidence: "ambiguous" };
     }
-
     return { linked, confidence: linked.length > 0 ? "verified" : "ambiguous" };
   } catch (err) {
     console.warn("[YeneCut] LinkedClipResolver error:", err);
@@ -313,36 +525,22 @@ async function resolveLinkedClips(
 // ─── Build Edit Plan ──────────────────────────────────────────────────────────
 
 /**
- * Builds a complete, immutable edit plan.
- * No timeline is modified at this stage — read only.
+ * Finds the user-selected clip on the timeline by identity + position + source.
  */
-async function buildEditPlan(
+async function findPrimaryTrackItem(
   sequence: any,
   ppro: any,
-  targetClip: ClipInfo,
-  silenceRegionsInSequence: { start: number; end: number }[]
-): Promise<EditPlan | null> {
-  // 1. Find the primary track item matching the user's selection
+  targetClip: ClipInfo
+): Promise<LinkedTrackItem | null> {
   const isVideo = targetClip.trackType === "video";
-  const getTrack = isVideo
-    ? (i: number) => sequence.getVideoTrack(i)
-    : (i: number) => sequence.getAudioTrack(i);
-
-  const track = await getTrack(targetClip.trackIndex);
-  if (!track) {
-    console.error("[YeneCut] buildEditPlan: Cannot access target track.");
-    return null;
-  }
+  const track = await (isVideo ? sequence.getVideoTrack(targetClip.trackIndex) : sequence.getAudioTrack(targetClip.trackIndex));
+  if (!track) return null;
 
   const items = track.getTrackItems(ppro.Constants.TrackItemType.CLIP, false);
-
-  // Find the item whose sequence position matches the targeted clip
-  let primaryItem: LinkedTrackItem | null = null;
   for (const item of items) {
     try {
       const startTime = await item.getStartTime();
       const endTime = await item.getEndTime();
-      // Match by both position AND source media boundaries
       const positionMatch =
         Math.abs(startTime.seconds - targetClip.startInSequence) < 0.1 &&
         Math.abs(endTime.seconds - targetClip.endInSequence) < 0.1;
@@ -356,12 +554,9 @@ async function buildEditPlan(
       if (!sourceMatch) continue;
 
       const clipId = await getClipId(item);
-      if (!clipId) {
-        console.warn("[YeneCut] buildEditPlan: Clip at target position has no ProjectItem ID.");
-        continue;
-      }
+      if (!clipId) continue;
 
-      primaryItem = {
+      return {
         item,
         clipId,
         trackType: targetClip.trackType,
@@ -371,104 +566,166 @@ async function buildEditPlan(
         sourceInPoint: inPoint.seconds,
         sourceOutPoint: outPoint.seconds,
       };
-      break;
     } catch {
       continue;
     }
   }
-
-  if (!primaryItem) {
-    console.error(
-      "[YeneCut] buildEditPlan: Could not locate primary clip at expected sequence position."
-    );
-    return null;
-  }
-
-  // 2. Resolve linked clips
-  const { linked, confidence } = await resolveLinkedClips(sequence, ppro, primaryItem);
-
-  // 3. Obtain actual frame rate with fallback for Premiere < 26.2
-  let frameRateVal = 25;
-  let ticksPerFrame = 10160640;
-  let frameRateObj: any = null;
-
-  try {
-    const settings = await sequence.getSettings();
-    if (settings && typeof settings.getVideoFrameRate === "function") {
-      frameRateObj = settings.getVideoFrameRate();
-      frameRateVal = frameRateObj.value;
-      ticksPerFrame = frameRateObj.ticksPerFrame;
-    } else if (sequence.getTimebase) {
-      const tb = await sequence.getTimebase();
-      const parsed = parseFloat(tb);
-      if (!isNaN(parsed) && parsed > 0) {
-        frameRateVal = parsed;
-        ticksPerFrame = Math.round(254016000 / parsed);
-      }
-    }
-  } catch {
-    // Keep 25 fps fallback
-  }
-
-  // 4. Map silence regions to frame-aligned times
-  const alignedRegions = silenceRegionsInSequence
-    .filter((r) => r.end > r.start + 0.001)
-    .map((r) => {
-      if (frameRateObj) {
-        return {
-          seqStart: secondsToFrameAlignedTick(ppro, r.start, frameRateObj).seconds,
-          seqEnd: secondsToFrameAlignedTick(ppro, r.end, frameRateObj).seconds,
-        };
-      }
-      return {
-        seqStart: Math.round(r.start * frameRateVal) / frameRateVal,
-        seqEnd: Math.round(r.end * frameRateVal) / frameRateVal,
-      };
-    });
-
-  // 5. Determine which regions actually overlap the primary clip
-  const clippedRegions = alignedRegions.filter(
-    (r) =>
-      r.seqStart < primaryItem!.endInSequence &&
-      r.seqEnd > primaryItem!.startInSequence
-  );
-
-  const sequenceId: string = (() => {
-    try { return sequence.getId ? sequence.getId() : "unknown"; } catch { return "unknown"; }
-  })();
-
-  return {
-    sequenceId,
-    primaryItem,
-    linkedItems: linked,
-    linkConfidence: confidence,
-    silenceRegions: clippedRegions,
-    frameRate: frameRateVal,
-    ticksPerFrame: ticksPerFrame,
-    operationCount: clippedRegions.length,
-    createdAt: Date.now(),
-  };
+  return null;
 }
 
-// ─── Main Export: applySilenceCuts ───────────────────────────────────────────
+// ─── Rebuild Execution ────────────────────────────────────────────────────────
+
+interface RebuildWorkItem extends LinkedTrackItem {
+  projectItem: any;
+  mediaType: any;
+  origInPoint: any;
+  origOutPoint: any;
+}
 
 /**
- * Apply target-aware silence cuts to the timeline.
+ * Read-only validation + action collection for the rebuild.
+ * Returns the work items with validated timeline state.
+ */
+async function collectRebuildWorkItems(
+  sequence: any,
+  ppro: any,
+  plan: RebuildPlan
+): Promise<{ workItems: RebuildWorkItem[]; error?: string }> {
+  const workItems: RebuildWorkItem[] = [];
+  const targetItems = [plan.primaryItem, ...plan.linkedItems];
+
+  for (const targetItem of targetItems) {
+    const track = targetItem.trackType === "video"
+      ? await sequence.getVideoTrack(targetItem.trackIndex)
+      : await sequence.getAudioTrack(targetItem.trackIndex);
+    if (!track) {
+      return { workItems, error: `Target track ${targetItem.trackType}[${targetItem.trackIndex}] is missing.` };
+    }
+
+    const allItems = track.getTrackItems(ppro.Constants.TrackItemType.CLIP, false);
+
+    // 1. Locate the item whose sequence position matches the targeted clip
+    const matching: any[] = [];
+    for (const item of allItems) {
+      const cid = await getClipId(item);
+      if (cid !== targetItem.clipId) continue;
+      const st = await item.getStartTime();
+      const et = await item.getEndTime();
+      if (st.seconds >= targetItem.startInSequence - 0.05 && et.seconds <= targetItem.endInSequence + 0.05) {
+        matching.push(item);
+      }
+    }
+    if (matching.length !== 1) {
+      return { workItems, error: `Expected exactly one instance of clip ${targetItem.clipId} in the target interval; found ${matching.length}.` };
+    }
+    const trackItem = matching[0];
+
+    // 2. Refuse to overwrite unrelated overlapping clips on the same track.
+    for (const item of allItems) {
+      if (item === trackItem) continue;
+      const st = await item.getStartTime();
+      const et = await item.getEndTime();
+      if (st.seconds < targetItem.endInSequence - 0.001 && et.seconds > targetItem.startInSequence + 0.001) {
+        return { workItems, error: `Clip ${targetItem.clipId} overlaps another clip on ${targetItem.trackType}[${targetItem.trackIndex}]. Apply cancelled.` };
+      }
+    }
+
+    // 3. Refuse duplicate instances of the same source media on this track:
+    //    ProjectItem in/out mutation is global, so a second instance at a
+    //    different position cannot be handled safely. (The verified linked
+    //    partner lives on the OTHER track and is intentionally not scanned.)
+    for (const item of allItems) {
+      if (item === trackItem) continue;
+      const cid = await getClipId(item);
+      if (cid !== targetItem.clipId) continue;
+      const st = await item.getStartTime();
+      return {
+        workItems,
+        error:
+          `Duplicate instance of source media ${cid} at ${st.seconds.toFixed(2)}s on ` +
+          `${targetItem.trackType}[${targetItem.trackIndex}] prevents safe silence removal. ` +
+          "Duplicate the timeline clip first, or edit the other instance manually.",
+      };
+    }
+
+    const projectItem = await trackItem.getProjectItem();
+    if (!projectItem) {
+      return { workItems, error: `Clip ${targetItem.clipId} has no project item.` };
+    }
+
+    const mediaType = targetItem.trackType === "video"
+      ? ppro.Constants.MediaType.VIDEO
+      : ppro.Constants.MediaType.AUDIO;
+    const inPoint = await projectItem.getInPoint(mediaType);
+    const outPoint = await projectItem.getOutPoint(mediaType);
+    const projectId = await projectItem.getId();
+    if (projectId !== targetItem.clipId) {
+      return { workItems, error: `ProjectItem identity mismatch for clip ${targetItem.clipId}.` };
+    }
+
+    workItems.push({ ...targetItem, item: trackItem, projectItem, mediaType, origInPoint: inPoint, origOutPoint: outPoint });
+  }
+  return { workItems };
+}
+
+/**
+ * Verifies the timeline after execution: re-reads the target tracks and
+ * confirms that reinserted speech segments are present at their expected
+ * positions. Returns the verified items with actual timeline values.
+ */
+async function verifyRebuildResult(
+  sequence: any,
+  ppro: any,
+  plan: RebuildPlan,
+  workItems: RebuildWorkItem[]
+): Promise<{ verified: boolean; found: { clipId: string; trackType: string; trackIndex: number; start: number; end: number }[]; detail: string }> {
+  const found: { clipId: string; trackType: string; trackIndex: number; start: number; end: number }[] = [];
+  const errors: string[] = [];
+
+  for (const target of plan.rebuildTargets) {
+    const track = target.trackType === "video"
+      ? await sequence.getVideoTrack(target.trackIndex)
+      : await sequence.getAudioTrack(target.trackIndex);
+    if (!track) { errors.push(`Track ${target.trackType}[${target.trackIndex}] unreadable after edit`); continue; }
+
+    const items = track.getTrackItems(ppro.Constants.TrackItemType.CLIP, false);
+    let foundOne = false;
+    for (const item of items) {
+      const cid = await getClipId(item);
+      if (cid !== target.clipId) continue;
+      const st = await item.getStartTime();
+      const et = await item.getEndTime();
+      const matches =
+        Math.abs(st.seconds - target.expectedStart) < 0.05 &&
+        Math.abs(et.seconds - target.expectedEnd) < 0.05;
+      if (matches) {
+        foundOne = true;
+        found.push({ clipId: target.clipId, trackType: target.trackType, trackIndex: target.trackIndex, start: st.seconds, end: et.seconds });
+        break;
+      }
+    }
+    if (!foundOne) errors.push(`No rebuilt clip found for ${target.clipId} at expected ${target.expectedStart.toFixed(2)}–${target.expectedEnd.toFixed(2)}s on ${target.trackType}[${target.trackIndex}]`);
+  }
+
+  void workItems;
+  return { verified: errors.length === 0 && found.length > 0, found, detail: errors.join("; ") };
+}
+
+// ─── Main Export: applySilenceCuts ────────────────────────────────────────────
+
+/**
+ * Apply target-aware silence cuts to the timeline using the rebuild pipeline:
+ * original item removed (ripple=false), trimmed speech segments reinserted
+ * contiguously at shifted positions, ProjectItem in/out points restored.
  *
- * SAFETY CONTRACT (enforced):
- * 1. Only the user-selected clip (by ProjectItem identity) and its verified
- *    linked partner are ever modified.
- * 2. createRazorTrackAction is NOT called (non-existent API).
- * 3. Silence is removed by collecting track items that fall entirely inside
- *    a silence window, then removing them via createRemoveItemsAction.
- *    For partial overlaps, the item is trimmed using in-point/end actions.
- * 4. All operations are wrapped in a single executeTransaction for atomic Undo.
- * 5. If confidence is ambiguous, only the primary clip is modified.
+ * All mutations run inside a single named executeTransaction so Ctrl+Z
+ * reverses the entire edit in one step.
  */
 export async function applySilenceCuts(
   regions: CutRegion[],
   targetClip?: ClipInfo | null,
-  frameRate: number = 25
+  frameRate: number = 25,
+  minSilenceDuration: number = 0
 ): Promise<SilenceCutResult> {
   const ppro = getPremiere();
   const project = await getActiveProject();
@@ -491,7 +748,8 @@ export async function applySilenceCuts(
     };
   }
 
-  // Reject unsupported editing conditions safely (Phase 3 & Phase 2 safety contract)
+  // Reject unsupported editing conditions safely (adjustment layers, nested
+  // sequences, reversed or speed-ramped clips cannot be mapped to source).
   if (targetClip.isAdjustmentLayer) {
     return {
       success: false,
@@ -532,7 +790,6 @@ export async function applySilenceCuts(
 
   // Map source-domain silence intervals to sequence timeline coordinates
   const sequenceRegions = mapSilenceIntervalsToSequence(regions, targetClip, frameRate);
-
   if (sequenceRegions.length === 0) {
     return {
       success: false,
@@ -542,10 +799,10 @@ export async function applySilenceCuts(
     };
   }
 
-  // Build a read-only edit plan before touching anything
-  let plan: EditPlan | null = null;
+  // Build a read-only rebuild plan before touching anything
+  let plan: RebuildPlan | null = null;
   try {
-    plan = await buildEditPlan(sequence, ppro, targetClip, sequenceRegions);
+    plan = await buildRebuildPlan(sequence, ppro, targetClip, sequenceRegions, minSilenceDuration);
   } catch (planErr) {
     return {
       success: false,
@@ -554,7 +811,6 @@ export async function applySilenceCuts(
       noOp: false,
     };
   }
-
   if (!plan) {
     return {
       success: false,
@@ -566,16 +822,18 @@ export async function applySilenceCuts(
     };
   }
 
-  if (plan.silenceRegions.length === 0) {
+  if (plan.noChangeNeeded) {
+    const detected = sequenceRegions.filter((r) => r.end > r.start + 0.001).length;
     return {
-      success: false,
-      message: "No silence regions overlap the selected clip after frame-alignment.",
+      success: true,
+      message:
+        `No silence regions require cutting on the selected clip (${detected} region(s) detected, 0.00s removable on timeline).`,
       cutsApplied: 0,
       noOp: true,
     };
   }
 
-  // Verify stale plan protection: re-read sequence state immediately before execution
+  // Freshness check: re-read timeline state immediately before execution
   const freshness = await verifyPlanFreshness(sequence, ppro, plan);
   if (!freshness.fresh) {
     return {
@@ -588,105 +846,100 @@ export async function applySilenceCuts(
 
   // Log the plan — provides transparency before any mutation
   console.log(
-    "[YeneCut] Edit plan:\n" +
+    "[YeneCut] Rebuild plan:\n" +
     `  Primary clip: ${plan.primaryItem.clipId} (${plan.primaryItem.trackType}[${plan.primaryItem.trackIndex}])\n` +
     `  Linked clips: ${plan.linkedItems.length} (confidence: ${plan.linkConfidence})\n` +
-    `  Silence regions: ${plan.silenceRegions.length}\n` +
+    `  Silence removed: ${plan.totalRemovedSeconds.toFixed(2)}s\n` +
+    `  Speech segments: ${plan.rebuildSegments.length}\n` +
+    `  Clip: ${plan.originalDuration.toFixed(2)}s → ${plan.newDuration.toFixed(2)}s\n` +
     `  Frame rate: ${plan.frameRate} fps`
   );
 
-  // Collect all items (primary + verified linked) to operate on
-  const targetItems: LinkedTrackItem[] = [plan.primaryItem, ...plan.linkedItems];
-
-  // Collect the track items that fall entirely inside a silence window
-  const itemsToRemove: any[] = [];
-  const editor = ppro.SequenceEditor.getEditor(sequence);
-
+  // Validate + collect work items (read-only)
+  let workItems: RebuildWorkItem[];
   try {
-    for (const targetItem of targetItems) {
-      const isVideo = targetItem.trackType === "video";
-      const track = isVideo
-        ? await sequence.getVideoTrack(targetItem.trackIndex)
-        : await sequence.getAudioTrack(targetItem.trackIndex);
-
-      const allItems = track.getTrackItems(ppro.Constants.TrackItemType.CLIP, false);
-      for (const item of allItems) {
-        try {
-          // Verify identity AND sequence boundaries —
-          // Never modify an item belonging to another timeline instance of the same project media!
-          const candidateId = await getClipId(item);
-          if (!candidateId || candidateId !== targetItem.clipId) continue;
-
-          const startSecs = (await item.getStartTime()).seconds;
-          const endSecs = (await item.getEndTime()).seconds;
-
-          // MUST fall within this specific clip instance's timeline boundaries
-          if (startSecs < targetItem.startInSequence - 0.05 || endSecs > targetItem.endInSequence + 0.05) {
-            continue; // Distinct instance of the same media file — PRESERVED UNTOUCHED!
-          }
-
-          // Check if this item falls entirely inside any silence region
-          const isSilent = plan!.silenceRegions.some(
-            (r) => startSecs >= r.seqStart - 0.001 && endSecs <= r.seqEnd + 0.001
-          );
-          if (isSilent) {
-            itemsToRemove.push(item);
-          }
-        } catch {
-          // Inaccessible item — skip
-        }
-      }
+    const collected = await collectRebuildWorkItems(sequence, ppro, plan);
+    if (collected.error) {
+      return { success: false, message: collected.error, cutsApplied: 0, noOp: false };
+    }
+    workItems = collected.workItems;
+    if (workItems.length === 0) {
+      return { success: false, message: "No target track items found to edit.", cutsApplied: 0, noOp: false };
     }
   } catch (collectErr) {
     return {
       success: false,
-      message: `Failed to collect silence items: ${collectErr instanceof Error ? collectErr.message : String(collectErr)}`,
+      message: `Failed to collect timeline items: ${collectErr instanceof Error ? collectErr.message : String(collectErr)}`,
       cutsApplied: 0,
       noOp: false,
     };
   }
 
-  if (itemsToRemove.length === 0) {
+  // Execute the rebuild inside a single named transaction (atomic undo).
+  const editor = ppro.SequenceEditor.getEditor(sequence);
+
+  // Build removal actions (selections are valid within the callback scope).
+  const removalActions: any[] = [];
+  try {
+    for (const work of workItems) {
+      let removalAction: any = null;
+      const ok = ppro.TrackItemSelection.createEmptySelection((sel: any) => {
+        if (sel.addItem(work.item, false)) {
+          removalAction = editor.createRemoveItemsAction(sel, false, work.mediaType);
+        }
+      });
+      if (!ok || !removalAction) {
+        return {
+          success: false,
+          message: `Unable to create a Premiere track-item selection for ${work.clipId}. Apply cancelled.`,
+          cutsApplied: 0,
+          noOp: false,
+        };
+      }
+      removalActions.push(removalAction);
+    }
+  } catch (selectErr) {
     return {
       success: false,
-      message:
-        "Silence regions were mapped but no isolated clip segments were found. " +
-        "The timeline may not have been pre-razored at silence boundaries. " +
-        "Use Preview mode first to verify silence detection, then apply cuts.",
+      message: `Failed to create removal actions: ${selectErr instanceof Error ? selectErr.message : String(selectErr)}`,
       cutsApplied: 0,
-      noOp: true,
+      noOp: false,
     };
   }
 
-  // Execute all removals in one atomic, named transaction (single Undo step)
-  let removeSuccess = false;
-  let removeError: string | null = null;
-
+  let executedOk = false;
+  let execError: string | null = null;
   try {
     project.lockedAccess(() => {
       try {
-        // Build a TrackItemSelection using Premiere's documented factory.
-        let selection: any = null;
-        ppro.TrackItemSelection.createEmptySelection((sel: any) => {
-          selection = sel;
-          itemsToRemove.forEach((item) => sel.addItem(item, false));
-        });
+        executedOk = project.executeTransaction((compoundAction: any) => {
+          // Step A: remove the original items (non-ripple: the span opens up).
+          for (const removalAction of removalActions) {
+            compoundAction.addAction(removalAction);
+          }
 
-        if (!selection) {
-          throw new Error("Unable to create a Premiere track-item selection.");
-        }
+          // Step B: reinsert trimmed speech segments at shifted positions.
+          if (!plan.removesAll) {
+            for (const work of workItems) {
+              for (const seg of plan.rebuildSegments) {
+                compoundAction.addAction(work.projectItem.createSetInPointAction(ppro.TickTime.createWithSeconds(seg.sourceStart)));
+                compoundAction.addAction(work.projectItem.createSetOutPointAction(ppro.TickTime.createWithSeconds(seg.sourceEnd)));
+                const seqTick = secondsToTick(ppro, seg.seqStart, plan.frameRate);
+                const videoTrackIndex = work.trackType === "video" ? work.trackIndex : -1;
+                const audioTrackIndex = work.trackType === "audio" ? work.trackIndex : -1;
+                compoundAction.addAction(editor.createOverwriteItemAction(work.projectItem, seqTick, videoTrackIndex, audioTrackIndex));
+              }
+            }
+          }
 
-        removeSuccess = project.executeTransaction((compoundAction: any) => {
-          const removeAction = editor.createRemoveItemsAction(
-            selection,
-            true, // ripple = true (close gaps)
-            ppro.Constants.MediaType.VIDEO
-          );
-          compoundAction.addAction(removeAction);
+          // Step C: restore the original ProjectItem in/out points.
+          for (const work of workItems) {
+            compoundAction.addAction(work.projectItem.createSetInOutPointsAction(work.origInPoint, work.origOutPoint));
+          }
         }, "YeneCut: Remove Silence");
       } catch (txErr) {
-        removeError = txErr instanceof Error ? txErr.message : String(txErr);
-        removeSuccess = false;
+        executedOk = false;
+        execError = txErr instanceof Error ? txErr.message : String(txErr);
       }
     });
   } catch (lockErr) {
@@ -698,39 +951,57 @@ export async function applySilenceCuts(
     };
   }
 
-  if (!removeSuccess) {
+  if (!executedOk) {
     return {
       success: false,
-      message: removeError
-        ? `Premiere refused the remove transaction: ${removeError}`
-        : "Premiere did not execute the remove transaction. Try again or use Premiere Undo (Ctrl+Z) to check state.",
+      message: execError
+        ? `Premiere refused the rebuild transaction: ${execError}`
+        : "Premiere did not execute the rebuild transaction. Try again, or use Premiere Undo (Ctrl+Z) to check state.",
       cutsApplied: 0,
       noOp: false,
     };
   }
 
-  return {
+  // Step D: verify the timeline after execution. When the whole clip is
+  // removed there is nothing to find — absence is the expected outcome.
+  const verification = plan.removesAll
+    ? { verified: true, found: [], detail: "" }
+    : await verifyRebuildResult(sequence, ppro, plan, workItems);
+  const result: SilenceCutResult = {
     success: true,
-    message:
-      `Removed ${itemsToRemove.length} silence segment(s) from "${plan.primaryItem.clipId}". ` +
-      (plan.linkConfidence === "verified"
-        ? `Linked ${plan.linkedItems.length} audio/video partner(s) also updated. `
-        : "Linked partner not found or ambiguous — only primary clip modified. ") +
-      "Use Ctrl+Z to undo all changes at once.",
-    cutsApplied: itemsToRemove.length,
+    verified: verification.verified,
+    cutsApplied: plan.removesAll ? 0 : plan.rebuildSegments.length,
     noOp: false,
+    message:
+      `Removed ${plan.totalRemovedSeconds.toFixed(2)}s of silence from "${plan.primaryItem.clipId}". ` +
+      `Clip duration: ${plan.originalDuration.toFixed(2)}s → ${plan.newDuration.toFixed(2)}s. ` +
+      (plan.linkConfidence === "verified"
+        ? `Linked ${plan.linkedItems.length} audio/video partner(s) also rebuilt. `
+        : "Linked partner not found or ambiguous - only primary clip modified. ") +
+      (verification.verified
+        ? "Timeline verified after edit."
+        : `Timeline verification incomplete: ${verification.detail}. Use Ctrl+Z to undo.`),
+    rebuild: {
+      silenceRemovedSeconds: plan.totalRemovedSeconds,
+      speechSegments: plan.rebuildSegments,
+      originalDuration: plan.originalDuration,
+      newDuration: plan.newDuration,
+    },
   };
+  return result;
 }
 
-// ─── Preview: Silence markers (non-destructive) ───────────────────────────────
+// ─── Preview: Silence markers + rebuild plan ─────────────────────────────────
 
 /**
- * Adds temporary sequence markers at silence positions without modifying any clips.
+ * Adds temporary sequence markers at the speech segments of the rebuild plan
+ * (non-destructive — clips are NEVER modified during preview).
  */
 export async function previewSilenceCutsAsMarkers(
   regions: CutRegion[],
   targetClip?: ClipInfo | null,
-  frameRate: number = 25
+  frameRate: number = 25,
+  minSilenceDuration: number = 0
 ): Promise<boolean> {
   const ppro = getPremiere();
   const project = await getActiveProject();
@@ -752,12 +1023,13 @@ export async function previewSilenceCutsAsMarkers(
   const sequenceRegions = targetClip
     ? mapSilenceIntervalsToSequence(regions, targetClip, frameRate)
     : regions;
-
   if (sequenceRegions.length === 0) return false;
 
   try {
+    const plan = await buildRebuildPlan(sequence, ppro, targetClip as ClipInfo, sequenceRegions, minSilenceDuration);
+    if (!plan) return false;
+
     const markersOwner = await ppro.Markers.getMarkers(sequence);
-    // Find and clear any existing YeneCut preview markers first to prevent duplicate stacking
     const allMarkers = await markersOwner.getMarkers();
     const existingPreviewMarkers = (allMarkers || []).filter((m: any) => {
       try { return m.name === "YeneCut Preview"; } catch { return false; }
@@ -774,18 +1046,18 @@ export async function previewSilenceCutsAsMarkers(
           }
         });
 
-        // 2. Add new preview markers (visual only - clips are NEVER modified or moved during preview)
-        sequenceRegions.forEach((region) => {
-          const durationSecs = Math.max(region.end - region.start, 0);
-          const action = markersOwner.createAddMarkerAction(
-            "YeneCut Preview",
-            ppro.Marker.MARKER_TYPE_COMMENT,
-            ppro.TickTime.createWithSeconds(region.start),
-            ppro.TickTime.createWithSeconds(durationSecs),
-            `[YeneCut] Suggested cut: ${region.start.toFixed(2)}s – ${region.end.toFixed(2)}s`
-          );
-          compoundAction.addAction(action);
-        });
+        // 2. Add new preview markers at the planned speech segments (shifted).
+        if (!plan.removesAll) {
+          for (const seg of plan.rebuildSegments) {
+            compoundAction.addAction(markersOwner.createAddMarkerAction(
+              "YeneCut Preview",
+              ppro.Marker.MARKER_TYPE_COMMENT,
+              ppro.TickTime.createWithSeconds(seg.seqStart),
+              ppro.TickTime.createWithSeconds(seg.seqEnd - seg.seqStart),
+              `[YeneCut] Speech: new ${seg.seqStart.toFixed(2)}s – ${seg.seqEnd.toFixed(2)}s (source ${seg.sourceStart.toFixed(2)}s – ${seg.sourceEnd.toFixed(2)}s)`
+            ));
+          }
+        }
       }, "YeneCut: Add Silence Preview Markers");
     });
     return true;
