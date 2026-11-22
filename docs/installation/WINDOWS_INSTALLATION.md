@@ -1,72 +1,97 @@
-# YENECUT AI — WINDOWS INSTALLATION & DEPLOYMENT GUIDE
+# YeneCut AI — Windows Installation & Deployment Guide
+
+> This is the **canonical developer installation doc** for Windows. For users installing the packaged product, see [INSTALLATION.md](../../INSTALLATION.md).
+
+---
 
 ## 1. System Requirements
 
-- **Operating System:** Windows 11 (64-bit) or Windows 10 (64-bit version 21H2 or later).
-- **Adobe Premiere Pro:** Version 25.6.0 or newer.
-- **Node.js:** v18.0.0 or higher (v22 LTS recommended).
-- **Python:** v3.10.0 or higher (Python 3.11 / 3.13 recommended).
-- **FFmpeg:** Installed and available on system PATH (for non-WAV media extraction).
+- **OS:** Windows 11 (64-bit) or Windows 10 (64-bit version 21H2+).
+- **Adobe Premiere Pro:** 25.6+ (required — the manifest `minVersion`).
+- **Node.js:** v18+ (v22 LTS recommended).
+- **Python:** 3.10+ (3.11 / 3.13 recommended).
+- **FFmpeg:** Installed and available on PATH (for non-WAV media). Helper: `scripts\windows\setup-ffmpeg.ps1`.
+
+Run the full check: `.\scripts\windows\check-prerequisites.ps1`.
 
 ---
 
-## 2. Canonical Installer Scripts (`installer/`)
+## 2. Canonical Workflow (Root Scripts — idempotent)
 
-All setup, execution, and packaging operations are centralized under `installer/`:
+| Script | Purpose |
+| :--- | :--- |
+| `setup-yenecut.ps1` | One-command setup: prerequisites, venv, pip install, npm install, config validation, pairing token generation, plugin build, summary report |
+| `start-yenecut.ps1` | One-command start: health check, start AI engine, wait for `/health`, display plugin build location, print instructions |
+| `stop-yenecut.ps1` | Safely stops ONLY the engine process started by `start-yenecut.ps1` (tracked by PID file) |
+| `scripts\windows\check-prerequisites.ps1` | Comprehensive prerequisites check (Windows/PowerShell/Node/npm/Python/FFmpeg/venv/port/build/Premiere/UDT) |
+| `scripts\windows\setup-python.ps1` | Venv + pip install (legacy helper) |
+| `scripts\windows\setup-ai-engine.ps1` | Generate pairing credentials file + directories (legacy helper) |
+| `scripts\windows\start-ai-engine.ps1` | Foreground start of the engine (Ctrl+C to stop) |
+| `scripts\windows\build-plugin.ps1` | `npm run build` for the plugin (vite + validation) |
+| `scripts\windows\package-distribution.ps1` | Build `YeneCut-AI.ccx` + distribution zip |
+| `scripts\windows\run-tests.ps1` | Full test suite (Python pytest + plugin vitest) |
+| `scripts\windows\validate-plugin.ps1` | Validate the built plugin |
+| `installer\install.ps1` / `installer\install-core.ps1` | Production deployment to Adobe UXP directories + shortcuts |
+| `installer\uninstall.ps1` | Uninstall extension, shortcuts, optionally user data |
 
-| Script | Purpose | Parameters |
-| :--- | :--- | :--- |
-| `check-prerequisites.ps1` | Verifies OS, Node, Python, FFmpeg, and Premiere paths | `[-Quiet]` |
-| `setup-ai-engine.ps1` | Creates directories, pairing secret, installs dependencies | `[-InstallRequirements]` |
-| `start-ai-engine.ps1` | Launches local FastAPI engine on 127.0.0.1:8765 | `[-Port 8765] [-NoReload]` |
-| `build-plugin.ps1` | Runs typecheck and builds UXP distribution | `[-SkipTypecheck]` |
-| `install.ps1` | Deploys UXP extension to Adobe directories and creates shortcuts | `[-SkipPrereqCheck] [-Quiet]` |
-| `uninstall.ps1` | Removes extension, shortcuts, and optionally user data | `[-RemoveData] [-Quiet]` |
-| `package-release.ps1` | Builds `.ccx` and distribution `.zip` archive | `[-OutputDir <path>]` |
+### Step 1 — Setup
+
+```powershell
+.\setup-yenecut.ps1
+```
+
+Prints `[8/8] Setup summary — Warnings: N | Failures: M`. Zero failures required for a clean install.
+
+### Step 2 — Start the AI engine
+
+```powershell
+.\start-yenecut.ps1
+```
+
+Waits for the health endpoint and confirms: `PASS: Health check OK - engine version X, ffmpeg available: ...`.
+
+### Step 3 — Open the plugin in Adobe Premiere Pro
+
+1. Open Adobe Premiere Pro (25.6+).
+2. **Window → Extensions → YeneCut AI**.
+
+### Step 4 — Daily lifecycle
+
+```powershell
+.\start-yenecut.ps1    # start engine (idempotent)
+.\stop-yenecut.ps1     # stop only the engine started by YeneCut
+```
 
 ---
 
-## 3. Step-by-Step Installation Instructions
+## 3. Production (.ccx) Packaging
 
-### Step 1: Verify System Prerequisites
-Open PowerShell and run:
 ```powershell
-.\installer\check-prerequisites.ps1
+.\scripts\windows\package-distribution.ps1
 ```
-Ensure all required components display `[OK]`.
 
-### Step 2: Install and Configure AI Engine
-Run the engine setup script:
-```powershell
-.\installer\setup-ai-engine.ps1
-```
-This generates your unique pairing secret at `%LOCALAPPDATA%\YeneCut\engine-credentials.json`.
+Produces `YeneCut-AI.ccx` (user package) and `YeneCut-AI-Windows-Package.zip`.
 
-### Step 3: Build & Deploy UXP Plugin
-Run the primary installer:
+To deploy manually:
+
 ```powershell
 .\installer\install.ps1
 ```
-This deploys the plugin into:
-`%APPDATA%\Adobe\UXP\Extensions\com.yenecut.ai`
-
-### Step 4: Start AI Engine Service
-```powershell
-.\installer\start-ai-engine.ps1
-```
-The service will listen on `http://127.0.0.1:8765`. Check status by visiting `http://127.0.0.1:8765/health`.
-
-### Step 5: Open Plugin in Adobe Premiere Pro
-1. Launch **Adobe Premiere Pro**.
-2. Go to menu: **Window > Extensions > YeneCut AI**.
-3. The panel will connect to your local engine automatically using the generated credentials.
 
 ---
 
 ## 4. Uninstallation
 
-To completely remove YeneCut AI:
 ```powershell
+.\installer\uninstall.ps1
+# or with full user-data removal:
 .\installer\uninstall.ps1 -RemoveData
 ```
-This removes the deployed UXP extension, desktop shortcuts, and stored credentials.
+
+---
+
+## 5. Version Notes
+
+- Adobe Premiere Pro UXP is supported since **25.6** (Adobe docs). The plugin manifest sets `minVersion: 25.6.0`.
+- The Timeline API (`SequenceEditor.createOverwriteItemAction`, `createRemoveItemsAction`) is available since **25.6** per Adobe docs.
+- `SequenceSettings.getVideoFrameRate()` is since **26.2** (see `PREMIERE_COMPATIBILITY.md`); on 25.6–26.1.x the engine falls back to `Sequence.getTimebase()`.
