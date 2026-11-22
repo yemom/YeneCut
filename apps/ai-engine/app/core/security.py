@@ -9,7 +9,7 @@ from pathlib import Path
 from fastapi import Depends, HTTPException, Security
 from fastapi.security import APIKeyHeader
 
-from app.config import settings
+from app.config import engine_token
 from app.core.exceptions import SecurityError
 
 logger = logging.getLogger(__name__)
@@ -18,7 +18,8 @@ api_key_header = APIKeyHeader(name="X-YeneCut-Token", auto_error=False)
 
 
 def verify_token(token: str | None = Security(api_key_header)) -> str:
-    if token is None or not hmac.compare_digest(token, settings.token):
+    expected = engine_token()
+    if token is None or not hmac.compare_digest(token, expected):
         raise HTTPException(status_code=401, detail="Invalid or missing engine token")
     return token
 

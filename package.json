@@ -4,7 +4,7 @@
   "private": true,
   "description": "YeneCut AI: Ethiopian AI-powered Adobe Premiere Pro plugin",
   "workspaces": [
-    "apps/*",
+    "apps/premiere-plugin",
     "packages/*"
   ],
   "scripts": {
