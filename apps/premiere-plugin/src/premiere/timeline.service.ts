@@ -297,11 +297,16 @@ export async function buildRebuildPlan(
       frameRateVal = settings.getVideoFrameRate().value;
       ticksPerFrame = settings.getVideoFrameRate().ticksPerFrame;
     } else if (sequence.getTimebase) {
-      const tb = await sequence.getTimebase();
-      const parsed = parseFloat(tb);
-      if (!isNaN(parsed) && parsed > 0) {
-        frameRateVal = parsed;
-        ticksPerFrame = Math.round(254016000 / parsed);
+      const raw = parseFloat(await sequence.getTimebase());
+      if (!isNaN(raw) && raw > 0) {
+        // Adobe documents getTimebase() as the sequence timebase, but version
+        // semantics for the returned units have varied (ticks-per-second
+        // ~1e7–1e8, or the frame rate itself). Normalize using the Adobe tick
+        // clock (25,401,600 ticks/sec) when the value is clearly in the
+        // ticks range; otherwise treat it as the frame rate directly.
+        const TICK_CLOCK = 254016000;
+        frameRateVal = raw > 1e5 ? TICK_CLOCK / raw : raw;
+        ticksPerFrame = Math.round(TICK_CLOCK / frameRateVal);
       }
     }
   } catch {
