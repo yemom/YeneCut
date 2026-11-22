@@ -3,7 +3,7 @@
 ## 1. System Requirements
 
 - **Operating System:** Windows 11 (64-bit) or Windows 10 (64-bit version 21H2 or later).
-- **Adobe Premiere Pro:** Version 25.1.0 or newer (v24.x supported via UXP manifest v5 fallback).
+- **Adobe Premiere Pro:** Version 25.6.0 or newer.
 - **Node.js:** v18.0.0 or higher (v22 LTS recommended).
 - **Python:** v3.10.0 or higher (Python 3.11 / 3.13 recommended).
 - **FFmpeg:** Installed and available on system PATH (for non-WAV media extraction).

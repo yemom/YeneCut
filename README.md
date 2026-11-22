@@ -57,7 +57,7 @@ Local Python AI Engine (FastAPI)
 - **OS:** Windows 11 (or Windows 10 64-bit)
 - **Node.js:** v18+ (v22 LTS recommended)
 - **Python:** 3.10+ (Python 3.11/3.13 supported)
-- **Adobe Premiere Pro:** 25.1.0 or newer
+- **Adobe Premiere Pro:** 25.6.0 or newer
 - **FFmpeg:** Installed and on PATH
 
 To verify your system:
