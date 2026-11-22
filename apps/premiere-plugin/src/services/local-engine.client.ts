@@ -77,7 +77,13 @@ export interface JobStatus {
 }
 
 const DEFAULT_ENGINE_URL = "http://127.0.0.1:8765";
-const DEFAULT_TOKEN = "yenecut-dev-token";
+/**
+ * No development credentials by default. The engine generates a cryptographically
+ * secure token (persisted in %LOCALAPPDATA%\YeneCut\engine-credentials.json);
+ * users paste it into the plugin Settings tab. Empty token = auto-pair with a
+ * token that will be generated on engine startup.
+ */
+const DEFAULT_TOKEN = "";
 
 export function getEngineBaseUrl(): string {
   try {
@@ -133,6 +139,7 @@ export async function checkEngineHealth(): Promise<{
   version?: string;
   ffmpeg_available: boolean;
   faster_whisper_available?: boolean;
+  token_set?: boolean;
 }> {
   const response = await fetch(`${getEngineBaseUrl()}/health`);
   if (!response.ok) throw new Error(`Engine unavailable: ${response.status}`);
