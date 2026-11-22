@@ -1,6 +1,6 @@
 ; Inno Setup Script for YeneCut AI
 #define MyAppName "YeneCut AI"
-#define MyAppVersion "0.1.0"
+#define MyAppVersion "0.2.0"
 #define MyAppPublisher "YeneCut AI Team"
 #define MyAppURL "https://github.com/yenecut/yenecut-ai"
 
