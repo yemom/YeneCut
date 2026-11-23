@@ -64,7 +64,7 @@ Typical output:
       Warnings: 0 | Failures: 0
 Setup complete! Next steps:
   1. Run .\start-yenecut.ps1 to start the AI engine.
-  2. Open Adobe Premiere Pro (25.6+), then Window > Extensions > YeneCut AI.
+  2. Open Adobe Premiere Pro (25.6+), then Window > UXP Plugins > YeneCut AI.
   3. Paste the engine token from: C:\Users\<you>\AppData\Local\YeneCut\engine-credentials.json
 ```
 
@@ -106,8 +106,8 @@ YeneCut-AI-Windows-Package.zip    (full distribution zip)
 ### 4.3 Open the panel in Premiere
 
 1. Start Adobe Premiere Pro (25.6 or newer).
-2. Go to: **Window → Extensions → YeneCut AI**.
-   - If you don't see the panel: try **Window → Extensions → YeneCut AI (Floating)**, or press **F2** and click YeneCut.
+2. Go to: **Window → UXP Plugins → YeneCut AI** (or **Window → UXP Plugins (Beta) → YeneCut AI**).
+   - If you don't see the panel: ensure the plugin is loaded in UDT (Developer Mode) or installed via Creative Cloud Desktop.
 3. You should see the **YeneCut AI** panel open. It shows a Dashboard with Project/Sequence/Frame rate and an AI Engine status.
 
 > The panel does **not** connect to the AI engine by itself until the engine is running — see 4.4.
@@ -155,47 +155,57 @@ If AI Engine shows **Disconnected**: run `.\start-yenecut.ps1` again and open th
 
 ---
 
-## 5. Developer Installation (UDT Loading)
+## 5. Developer & Testing Installation (Recommended: UDT Loading)
 
-Only needed for plugin development, testing, or contributors. For day-to-day use of YeneCut as an end user, see [Section 4 — Normal User Installation](#4-normal-user-installation).
+> 💡 **Recommended Next Step:** Always use **Adobe UXP Developer Tool (UDT)** first while developing, testing, and debugging YeneCut AI. UDT provides live console debugging, reload-on-save, and error tracing. Once the plugin passes all real-host validation tests (`docs/testing/PREMIERE_PRO_VALIDATION_PLAN.md`), the packaged `.ccx` distribution can be validated separately via Creative Cloud Desktop or UPIA.
 
 ### 5.1 Install Adobe Premiere Pro + UDT
 
-1. Install Adobe Premiere Pro 25.6+ from Adobe (required — YeneCut loads only in Premiere).
-2. Install the **Adobe UXP Developer Tool (UDT)** 2.2+ from the Adobe Creative Cloud developer console.
+1. Install Adobe Premiere Pro 25.6+ (required — YeneCut loads only in Premiere).
+2. Install the **Adobe UXP Developer Tool (UDT)** from Creative Cloud Desktop (under Apps → Utilities / Developer Tools).
 
-### 5.2 Open Premiere and UDT
+### 5.2 Build the Plugin First
 
-1. Open Adobe Premiere Pro (25.6+).
-2. Open Adobe UDT from the Windows Start Menu (it also works outside Premiere).
-3. Enable **Developer Mode** if prompted (UDT asks on first run).
+Before loading in UDT, ensure the plugin has been built so the `dist/` directory exists:
 
-### 5.3 Add the YeneCut plugin project
+```powershell
+npm run build
+# or: .\setup-yenecut.ps1
+```
 
-1. In UDT: click **Add Plugin** → **Add Source Code** (or browse to the folder).
-2. Select the YeneCut project root (the folder containing `apps\premiere-plugin\public\manifest.json`).
-3. Click **Load** — UDT validates the manifest (`apps\premiere-plugin\public\manifest.json`).
-4. In Premiere, open the panel: **Window → Extensions → YeneCut AI**.
+This compiles TypeScript/React via Vite and generates `apps\premiere-plugin\dist\manifest.json`.
 
-> You can also point UDT at the built version: after `npm run build` in `apps\premiere-plugin`, select the built folder (`apps\premiere-plugin\dist\manifest.json`) via **Add Plugin → Add Source Code** → then **Load**.
+### 5.3 Add the Built Plugin in UDT
+
+> ⚠️ **Important:** Do NOT select the project root or the `public\` folder. UDT requires the **built** manifest located in `apps\premiere-plugin\dist\manifest.json`.
+
+1. Open **Adobe UXP Developer Tool (UDT)**.
+2. Enable **Developer Mode** in Premiere Pro if prompted.
+3. Click **Add Plugin...** in UDT.
+4. Browse to and select:
+   ```
+   apps\premiere-plugin\dist\manifest.json
+   ```
+5. Click **Load** (or **Watch** to auto-sync changes during development).
+6. In Premiere Pro, open the panel: **Window → UXP Plugins → YeneCut AI** (or **Window → UXP Plugins (Beta) → YeneCut AI**).
 
 ### 5.4 Use Load & Watch during development
 
-In UDT, after adding the source project:
+In UDT, after adding the built plugin:
 
-- Click **Load** to load the plugin.
-- Click **Load & Watch** to keep the panel in sync with source changes — press **Reload** in the panel menu or after code changes in UDT when it auto-reloads.
-- Open the **Debugger** console in UDT to see `[YeneCut]` logs and errors.
+- Click **Load** to load the plugin into the running Premiere instance.
+- Click **Watch** (or Load & Watch) to automatically push changes when you rebuild.
+- Open the **Debugger** console in UDT to view `[YeneCut]` logs, network calls, and exceptions.
+- The panel also has a **Reload** action in UDT and in Premiere.
 
 ### 5.5 Daily workflow for developers
 
 ```powershell
 .\setup-yenecut.ps1        # install/upgrade dependencies (idempotent)
 .\start-yenecut.ps1        # start the AI engine (idempotent — reuse if already up)
+npm run build             # rebuild plugin after UI/service edits
 .\stop-yenecut.ps1         # stop only the YeneCut-started engine process
 ```
-
-Run `npm run build` in `apps\premiere-plugin` after UI changes, then **Reload** the plugin in UDT + Panel.
 
 ### 5.6 Debugging errors
 
@@ -209,7 +219,7 @@ See `TROUBLESHOOTING.md` (common errors + solutions) and the **Help & Workflows*
 .\start-yenecut.ps1        # 1) starts AI engine, waits for health, prints plugin path
 ```
 
-Then in **Premiere Pro** (open a project + sequence, then): **Window → Extensions → YeneCut AI**.
+Then in **Premiere Pro** (open a project + sequence): **Window → UXP Plugins → YeneCut AI**.
 
 Stop when done:
 
