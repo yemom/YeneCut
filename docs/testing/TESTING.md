@@ -33,10 +33,10 @@ YeneCut AI maintains test suites across both TypeScript (UXP plugin) and Python 
 ```bash
 npm test
 ```
-**Output:**
-- 35 passing TypeScript tests in `apps/premiere-plugin`
-- 18 passing Python tests in `apps/ai-engine`
-- Total: 53 automated tests passing cleanly
+**Output (observed, 2026-11-22):**
+- 78 passing TypeScript tests in `apps/premiere-plugin` (`vitest run`)
+- 89 passing Python tests in `apps/ai-engine` (`python -m pytest tests -q`)
+- Total: 167 automated tests passing (`npm test` exits 0)
 
 ### Run TypeScript Suite Only
 ```bash
@@ -46,12 +46,26 @@ npm run test:plugin
 ### Run Python Suite Only
 ```bash
 npm run test:ai
+# or: python -m pytest apps/ai-engine/tests -q --rootdir=apps/ai-engine   (from repo root)
 ```
 
 ### Run TypeScript Typecheck
 ```bash
 npm run typecheck:plugin
+# or: cd apps/premiere-plugin && tsc --noEmit   (exit code 0)
 ```
+
+### Observed Verification Results (2026-11-22)
+
+| Suite | Command | Result |
+| :--- | :--- | :--- |
+| Plugin (TypeScript) | `vitest run` in `apps/premiere-plugin` | **78 passed** (0 failed) — includes 6 premature-tail-release tests in `timeline.rebuild.test.ts`, 7 compatibility tests |
+| TypeScript typecheck | `tsc --noEmit` | **exit 0** |
+| Plugin build | `vite build && node scripts/validate-build.mjs` | **passed** — vite 8.3.8, dist/ validated UXP-ready |
+| Python engine | `python -m pytest tests -q` | **89 passed** (0 failed) — includes token lifecycle, Amharic, caption formats, silence analyzer, chunking |
+| Root runner | `npm test` (`npm run test:plugin && npm run test:ai`) | **exit 0** |
+
+Pre-existing transient failures: two runs of the Python suite (`test_silence_analyzer.py`) failed while the test/implementation files were being updated concurrently in the working tree; the final suite is fully green.
 
 ---
 

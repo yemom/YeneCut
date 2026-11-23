@@ -2,7 +2,7 @@ name: Repository Hygiene
 
 on:
   push:
-    branches: [main, "fix/**"]
+    branches: [main, "fix/**", "feature/**", "remediation/**"]
   pull_request:
     branches: [main]
 

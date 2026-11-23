@@ -34,5 +34,5 @@ if ((Test-Path "$engineDir\.venv\Scripts\python.exe") -and (Test-Path "$engineDi
 
 $reloadArg = if ($NoReload) { @() } else { @("--reload") }
 
-Write-Host "Starting YeneCut AI Engine on http://$Host:$Port..." -ForegroundColor Green
+Write-Host "Starting YeneCut AI Engine on http://${Host}:${Port}..." -ForegroundColor Green
 & $python -m uvicorn app.main:app --app-dir "$engineDir" --host $Host --port $Port @reloadArg

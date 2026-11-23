@@ -17,15 +17,23 @@ def load_font_library() -> list[dict]:
 
 def validate_font(request: FontValidationRequest, max_bytes: int) -> FontValidationResponse:
     if request.font_path:
+        path: Path | None = None
         try:
             path = validate_font_path(request.font_path, max_bytes)
         except Exception as exc:
+            # Note: `path` may be unbound on failure — derive a safe name from
+            # the raw request instead of touching the unassigned variable.
+            try:
+                stem = Path(request.font_path).stem
+            except Exception:
+                stem = "unknown"
             return FontValidationResponse(
                 available=False,
-                family=request.family or path.stem,
+                family=request.family or stem,
                 path=request.font_path,
                 message=str(exc),
             )
+        assert path is not None
         family = request.family or path.stem
         return FontValidationResponse(available=True, family=family, path=str(path), message="Font file is readable")
     if request.family:

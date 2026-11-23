@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-import json
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, Depends
-
 from app.core.security import verify_token
+from app.engines.subtitles.canonical_pipeline import CanonicalTranscript
+from app.schemas.models import TranscriptSegment, TranscriptWord
+from fastapi import APIRouter, Depends
 
 router = APIRouter(dependencies=[Depends(verify_token)])
 
@@ -31,67 +31,60 @@ def normalize_language_code(code: str | None) -> str:
     return LANGUAGE_MAP.get(normalized, code.strip())
 
 
-@router.post("/captions/premiere-transcript")
-def premiere_transcript(payload: dict[str, Any]) -> dict[str, str]:
-    captions = payload.get("captions", [])
-    raw_lang = payload.get("language")
-    language = normalize_language_code(raw_lang)
-    speaker_id = str(uuid.uuid4())
-    segments = []
+def _build_words(caption: dict, start: float, end: float) -> list[TranscriptWord]:
+    """Build word-level timings for a caption.
 
+    Uses real word timings when the engine supplied them; otherwise splits the
+    caption text into tokens and distributes the segment duration evenly.
+    """
+    words: list[TranscriptWord] = []
+    words_input = caption.get("words", [])
+    if words_input:
+        for idx, w in enumerate(words_input):
+            w_start = float(w.get("start", start))
+            w_end = float(w.get("end", end))
+            word_obj = TranscriptWord(
+                start=w_start,
+                end=w_end,
+                text=str(w.get("text", "")).strip(),
+                confidence=float(w["confidence"])
+                if w.get("confidence") is not None
+                else None,
+            )
+            words.append(word_obj)
+    else:
+        tokens = text.split() if (text := str(caption.get("text", "")).strip()) else []
+        if tokens:
+            step = (end - start) / len(tokens)
+            for index, token in enumerate(tokens):
+                words.append(
+                    TranscriptWord(
+                        start=start + index * step,
+                        end=start + (index + 1) * step,
+                        text=token,
+                    )
+                )
+    return words
+
+
+@router.post("/captions/premiere-transcript")
+def premiere_transcript(payload: dict) -> dict[str, str]:
+    captions = payload.get("captions", [])
+    language = normalize_language_code(payload.get("language"))
+
+    segments: list[TranscriptSegment] = []
     for caption in captions:
         start = float(caption.get("start", 0.0))
         end = float(caption.get("end", 0.0))
         text = str(caption.get("text", "")).replace("\n", " ").strip()
-        words_input = caption.get("words", [])
+        segments.append(
+            TranscriptSegment(
+                start=start,
+                end=end,
+                text=text,
+                words=_build_words(caption, start, end),
+            )
+        )
 
-        words = []
-        if words_input:
-            # Real word timestamps from speech recognition
-            for idx, w in enumerate(words_input):
-                w_start = float(w.get("start", start))
-                w_end = float(w.get("end", end))
-                word_dict: dict[str, Any] = {
-                    "duration": round(w_end - w_start, 3),
-                    "eos": idx == len(words_input) - 1,
-                    "start": round(w_start, 3),
-                    "tags": [],
-                    "text": str(w.get("text", "")).strip(),
-                    "type": "word",
-                }
-                # Only include confidence if actually provided by ASR model
-                if "confidence" in w and w["confidence"] is not None:
-                    word_dict["confidence"] = round(float(w["confidence"]), 4)
-                words.append(word_dict)
-        else:
-            # Word-timing estimated from text tokens without fake confidence
-            tokens = text.split()
-            if tokens:
-                step = (end - start) / len(tokens)
-                for index, token in enumerate(tokens):
-                    word_start = start + index * step
-                    word_end = word_start + step
-                    words.append({
-                        "duration": round(word_end - word_start, 3),
-                        "eos": index == len(tokens) - 1,
-                        "start": round(word_start, 3),
-                        "tags": [],
-                        "text": token,
-                        "type": "word",
-                    })
-
-        segments.append({
-            "duration": round(end - start, 3),
-            "language": language,
-            "speaker": speaker_id,
-            "start": round(start, 3),
-            "words": words,
-        })
-
-    transcript = {
-        "language": language,
-        "segments": segments,
-        "speakers": [{"id": speaker_id, "name": "Speaker 1"}],
-    }
-
-    return {"json": json.dumps(transcript, ensure_ascii=False)}
+    transcript = CanonicalTranscript(language=language, segments=segments)
+    return {"json": transcript.to_premiere_json(speaker_name="Speaker 1")}

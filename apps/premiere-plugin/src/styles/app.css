@@ -156,3 +156,211 @@ body {
 ul {
   padding-left: 18px;
 }
+
+/* ── Status dot ─────────────────────────────────────────────────────── */
+.status-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  margin-right: 6px;
+  vertical-align: middle;
+}
+
+/* ── Version / header line ─────────────────────────────────────────── */
+.version-line {
+  display: flex;
+  gap: 12px;
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* ── Onboarding welcome card ────────────────────────────────────────── */
+.welcome-card {
+  border-left: 4px solid var(--accent);
+  text-align: left;
+}
+
+.onboarding-steps {
+  margin: 8px 0 8px 20px;
+  line-height: 1.7;
+}
+
+/* ── Silence plan preview ───────────────────────────────────────────── */
+.plan-preview {
+  background: #1d2b1d;
+  border: 1px solid #2a5a2a;
+  border-radius: 6px;
+  padding: 10px;
+  margin: 12px 0;
+}
+
+.plan-preview h3 {
+  margin-top: 0;
+  font-size: 14px;
+}
+
+.plan-list {
+  margin: 6px 0;
+}
+
+.plan-list li {
+  padding: 2px 0;
+}
+
+/* ── Engine status row (home) ───────────────────────────────────────── */
+.engine-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.engine-warning {
+  color: #ffc107;
+  font-size: 11px;
+}
+
+.text-error {
+  color: var(--error);
+}
+
+/* ── Note lists & banners ───────────────────────────────────────────── */
+.note-list {
+  margin: 10px 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.note-text {
+  color: var(--muted);
+  font-size: 12px;
+  margin: 6px 0;
+}
+
+.section-desc {
+  color: var(--muted);
+  font-size: 12px;
+  margin: 0 0 10px;
+}
+
+/* ── Compatibility panel ───────────────────────────────────────────── */
+.compat-panel {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.compat-panel h3 {
+  margin-top: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.compat-summary {
+  background: #1a1a1a;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px;
+}
+
+.compat-line {
+  margin: 0 0 8px;
+}
+
+.compat-features {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.compat-features li {
+  padding: 3px 0;
+}
+
+/* ── Field with checkbox label ─────────────────────────────────────── */
+.field.checkbox-label {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+
+/* ── Presets ───────────────────────────────────────────────────────── */
+.preset-cards {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.preset-card {
+  min-width: 160px;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.preset-card.active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.preset-card small {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.preset-summary {
+  background: #1a1a1a;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px;
+  margin-bottom: 10px;
+}
+
+.preset-summary p {
+  margin: 4px 0;
+}
+
+.preset-summary .actions {
+  margin: 8px 0 0;
+}
+
+/* ── Help ───────────────────────────────────────────────────────────── */
+.help-steps {
+  line-height: 1.8;
+}
+
+.help-steps li {
+  margin: 6px 0;
+}
+
+/* ── About ──────────────────────────────────────────────────────────── */
+.about-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+/* ── Clip info banner ──────────────────────────────────────────────── */
+.clip-info-banner {
+  background: #1d2b1d;
+  border: 1px solid #2a5a2a;
+  border-radius: 6px;
+  padding: 8px;
+  margin: 10px 0;
+}
+
+.clip-info-banner p {
+  margin: 0;
+  font-size: 12px;
+}
+
+/* ── Card grid spans ───────────────────────────────────────────────── */
+.card-grid .card span {
+  font-size: 11px;
+  color: var(--muted);
+}

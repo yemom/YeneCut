@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from app.config import settings
+from app.config import is_token_configured, settings
 from app.utils.ffmpeg import ffmpeg_available
 
 router = APIRouter()
@@ -26,4 +26,5 @@ def health() -> dict:
         "faster_whisper_available": _whisper_available(),
         "device": settings.device,
         "compute_type": settings.compute_type,
+        "token_set": is_token_configured(),
     }

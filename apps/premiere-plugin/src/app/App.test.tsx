@@ -11,34 +11,44 @@ describe("YeneCut AI plugin panel", () => {
 
   it("switches to silence tab", () => {
     render(<App />);
-    fireEvent.click(screen.getByText("silence"));
+    fireEvent.click(screen.getByText("Silence"));
     expect(screen.getByText("Silence Cut")).toBeInTheDocument();
   });
 
   it("switches to captions tab", () => {
     render(<App />);
-    fireEvent.click(screen.getByText("captions"));
+    fireEvent.click(screen.getByText("Captions"));
     expect(screen.getByText("Auto Captions")).toBeInTheDocument();
   });
 
   it("switches to fonts tab and displays font studio", () => {
     render(<App />);
-    fireEvent.click(screen.getByText("fonts"));
+    fireEvent.click(screen.getByText("Fonts"));
     expect(screen.getByText("Ethiopian Font Studio")).toBeInTheDocument();
   });
 
-  it("switches to settings tab and displays credentials configuration", () => {
+  it("switches to presets tab", () => {
     render(<App />);
-    fireEvent.click(screen.getByText("settings"));
-    expect(screen.getByText("Settings & Engine Security")).toBeInTheDocument();
-    expect(screen.getByText("Engine URL")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Presets"));
+    expect(screen.getByText("Subtitle Presets")).toBeInTheDocument();
+  });
+
+  it("switches to settings tab and displays engine connection", () => {
+    render(<App />);
+    fireEvent.click(screen.getByText("Settings"));
+    expect(screen.getByText(/Settings & Engine/)).toBeInTheDocument();
     expect(screen.getByText(/Engine Token/)).toBeInTheDocument();
   });
 
   it("disables apply cut button when no regions are detected", () => {
     render(<App />);
-    fireEvent.click(screen.getByText("silence"));
+    fireEvent.click(screen.getByText("Silence"));
     const applyBtn = screen.getByText("Apply Selected Cuts");
     expect(applyBtn).toBeDisabled();
+  });
+
+  it("shows welcome onboarding when no project is open", () => {
+    render(<App />);
+    expect(screen.getByText(/Welcome to YeneCut AI/)).toBeInTheDocument();
   });
 });
