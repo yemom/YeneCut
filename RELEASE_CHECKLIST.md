@@ -16,7 +16,7 @@ Use this checklist before cutting a release (beta or production). All items are 
 
 ## 2. Real Host Verification (Manual — Level 3)
 
-Follow `docs/testing/PREMIERE_PRO_VALIDATION_PLAN.md` (LIV-01 … LIV-10) on **real Adobe Premiere Pro** installations and record results in the test matrix:
+Follow `docs/testing/PREMIERE_PRO_VALIDATION_PLAN.md` (all 14 LIV validation tests: LIV-01 … LIV-14) on **real Adobe Premiere Pro** installations and record results in the test matrix:
 
 | Test ID | Area | Result | Exact Host Versions | Date | Notes |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -30,16 +30,20 @@ Follow `docs/testing/PREMIERE_PRO_VALIDATION_PLAN.md` (LIV-01 … LIV-10) on **r
 | LIV-08 | Amharic captions | | | | |
 | LIV-09 | Font rendering | | | | |
 | LIV-10 | Error recovery | | | | |
+| LIV-11 | Compatibility panel | | | | |
+| LIV-12 | Duplicate-instance guard | | | | |
+| LIV-13 | Speed-ramp guard | | | | |
+| LIV-14 | Verify rebuild duration | | | | |
 
 Every test must be marked **PASS**, **PARTIAL**, or **NOT TESTED** — never PASS without a real host result.
 
 ## 3. Documentation Verification
 
-- [ ] `README.md` — accurate quick start, install, usage.
-- [ ] `INSTALLATION.md` — accurate commands, paths, flows.
+- [ ] `README.md` — accurate quick start, install, usage, 202 automated tests, Node 20.19+/22.12+.
+- [ ] `INSTALLATION.md` — accurate commands, paths, flows, Node 20.19+/22.12+.
 - [ ] `USER_GUIDE.md` — matches the actual plugin UI (Home/Silence/Captions/Fonts/Presets/Settings/Help/About).
-- [ ] `DEVELOPMENT.md` — matches actual scripts and test commands.
-- [ ] `PREMIERE_COMPATIBILITY.md` — version matrix matches `@adobe/premyrepro` v27.0.0 typings + Adobe docs; honest about NOT TESTED.
+- [ ] `DEVELOPMENT.md` — matches actual scripts, root `npm run build`, and test commands.
+- [ ] `docs/compatibility/PREMIERE_COMPATIBILITY.md` — version matrix matches `@adobe/premierepro` v27.0.0 typings + Adobe docs; honest about NOT TESTED; documented 254,016,000,000 tick clock.
 - [ ] `TROUBLESHOOTING.md` — every error message in the app appears in this doc (run through `App.tsx` errors).
 - [ ] `RELEASE_CHECKLIST.md` — this file.
 - [ ] Doc claims match actual behavior (no "feature works" text for stubs).

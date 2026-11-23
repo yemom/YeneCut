@@ -54,9 +54,18 @@ else { Fail "PowerShell: $psVer is too old"; $failCount++ }
 # - 3. Node.js -
 try {
     $nodeVersion = (node -v 2>$null).Trim()
-    $nodeMajor = [int](($nodeVersion -replace 'v','').Split('.')[0])
-    if ($nodeVersion -and $nodeMajor -ge 18) { Ok "Node.js: $nodeVersion" }
-    else { Fail "Node.js 18+ required, found: $nodeVersion"; $failCount++ }
+    $cleanVer = $nodeVersion -replace '^v',''
+    $parts = $cleanVer.Split('.')
+    $nodeMajor = [int]$parts[0]
+    $nodeMinor = if ($parts.Length -gt 1) { [int]$parts[1] } else { 0 }
+    # Vite 8 requirement: Node 20.19+ or 22.12+ (or newer major like 23+)
+    $nodeSupported = ($nodeMajor -eq 20 -and $nodeMinor -ge 19) -or ($nodeMajor -eq 22 -and $nodeMinor -ge 12) -or ($nodeMajor -ge 23)
+    if ($nodeSupported) {
+        Ok "Node.js: $nodeVersion (Vite 8 compatible: 20.19+ or 22.12+)"
+    } else {
+        Fail "Node.js 20.19+ or 22.12+ required by Vite 8, found: $nodeVersion"
+        $failCount++
+    }
 } catch { Fail "Node.js not found on PATH"; $failCount++ }
 
 # - 4. npm -

@@ -65,7 +65,7 @@ Local Python AI Engine (FastAPI → apps/ai-engine/)
 .\scripts\windows\check-prerequisites.ps1
 ```
 
-Node.js (v18+), Python (3.10+), FFmpeg (on PATH), and Adobe Premiere Pro (25.6+) recommended.
+Node.js (v20.19+ or v22.12+, v22 LTS recommended for Vite 8), Python (3.10+), FFmpeg (on PATH), and Adobe Premiere Pro (25.6+) recommended.
 
 ### 2. One-command setup
 
@@ -114,17 +114,17 @@ Key steps for silence removal:
 
 ## Compatibility
 
-YeneCut AI requires **Adobe Premiere Pro 25.6+** (the manifest `minVersion`). The full version matrix is in **[PREMIERE_COMPATIBILITY.md](PREMIERE_COMPATIBILITY.md)** — evidence-based statuses: PASS / PARTIAL / UNSUPPORTED / NOT TESTED.
+YeneCut AI requires **Adobe Premiere Pro 25.6+** (the manifest `minVersion`). The full version matrix is in **[PREMIERE_COMPATIBILITY.md](docs/compatibility/PREMIERE_COMPATIBILITY.md)** — evidence-based statuses: PASS / PARTIAL / UNSUPPORTED / NOT TESTED.
 
 ---
 
 ## Tests
 
 ```powershell
-.\scripts\windows\run-tests.ps1   # Python (pytest, 89 tests) + Plugin (vitest, 72 tests)
+.\scripts\windows\run-tests.ps1   # Python (pytest, 95 tests) + Plugin (vitest, 107 tests) = 202 automated tests
 ```
 
-Test strategy (3 levels): automated plugin/Python tests, mocked Premiere integration tests, and the manual real-host matrix in **`docs/testing/PREMIERE_PRO_VALIDATION_PLAN.md`** (LIV-01…LIV-10, currently NOT TESTED).
+Test strategy (3 levels): automated plugin/Python tests (202 passed), mocked Premiere integration tests, and the manual real-host matrix in **`docs/testing/PREMIERE_PRO_VALIDATION_PLAN.md`** (all 14 LIV validation tests: LIV-01…LIV-14, currently NOT TESTED on live hosts).
 
 ---
 
@@ -141,10 +141,10 @@ See **[INSTALLATION.md](INSTALLATION.md)** — includes the packaged `.ccx` inst
 | [INSTALLATION.md](INSTALLATION.md) | Windows installation, setup, daily start/stop, developer loading (UDT) |
 | [USER_GUIDE.md](USER_GUIDE.md) | Full user workflow: silence, captions, fonts, troubleshooting |
 | [DEVELOPMENT.md](DEVELOPMENT.md) | Architecture, workflows, 3-level testing, release process |
-| [PREMIERE_COMPATIBILITY.md](PREMIERE_COMPATIBILITY.md) | Version support matrix + API evidence |
+| [PREMIERE_COMPATIBILITY.md](docs/compatibility/PREMIERE_COMPATIBILITY.md) | Version support matrix + API evidence |
 | [TROUBLESHOOTING.md](TROUBLESHOOTING.md) | Common errors and solutions |
 | [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) | Pre-release verification checklist |
-| `docs/testing/PREMIERE_PRO_VALIDATION_PLAN.md` | Manual Level-3 real-host test matrix |
+| [PREMIERE_PRO_VALIDATION_PLAN.md](docs/testing/PREMIERE_PRO_VALIDATION_PLAN.md) | Manual Level-3 real-host test matrix (LIV-01…LIV-14) |
 
 ---
 

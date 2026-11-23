@@ -42,6 +42,12 @@ import {
   mapSilenceIntervalsToSequence,
 } from "./premiere.client";
 
+import {
+  getSequenceFrameRate,
+  secondsToTicks,
+  TimecodeInfo,
+} from "./timebase";
+
 export type { ClipInfo };
 
 declare const require: (id: string) => any;
@@ -154,6 +160,8 @@ export interface RebuildPlan {
   newDuration: number;
   frameRate: number;
   ticksPerFrame: number;
+  /** Full timecode info for frame-aligned tick conversion. */
+  timecodeInfo: TimecodeInfo;
   createdAt: number;
 }
 
@@ -266,13 +274,17 @@ export function computeSpeechSegments(
 /**
  * Pure helper: builds a complete, immutable rebuild plan.
  * No timeline is modified at this stage — read only.
+ *
+ * @param allowLinkedModification - When false (default), modifies ONLY the selected clip.
+ *   Set true only when user explicitly opts into linked audio/video co-cutting.
  */
 export async function buildRebuildPlan(
   sequence: any,
   ppro: any,
   targetClip: ClipInfo,
   silenceRegionsInSequence: { start: number; end: number }[],
-  minSilenceDuration: number = 0
+  minSilenceDuration: number = 0,
+  allowLinkedModification: boolean = false
 ): Promise<RebuildPlan | null> {
   const primaryItem = await findPrimaryTrackItem(sequence, ppro, targetClip);
   if (!primaryItem) {
@@ -280,7 +292,7 @@ export async function buildRebuildPlan(
     return null;
   }
 
-  const { linked, confidence } = await resolveLinkedClips(sequence, ppro, primaryItem);
+  const { linked, confidence } = await resolveLinkedClips(sequence, ppro, primaryItem, allowLinkedModification);
   const targetItems = [primaryItem, ...linked];
 
   const rebuildSegments = computeRebuildSegments(primaryItem, silenceRegionsInSequence, minSilenceDuration);
@@ -289,29 +301,19 @@ export async function buildRebuildPlan(
   const removesAll = rebuildSegments.length === 0;
   const noChangeNeeded = removed < 0.0001;
 
-  let frameRateVal = 25;
-  let ticksPerFrame = 10160640;
+  // Use the dedicated timebase helper — never silently falls back to 25 fps.
+  // getSequenceFrameRate() throws when the frame rate cannot be established.
+  let timecodeInfo: TimecodeInfo;
   try {
-    const settings = await sequence.getSettings();
-    if (settings && typeof settings.getVideoFrameRate === "function") {
-      frameRateVal = settings.getVideoFrameRate().value;
-      ticksPerFrame = settings.getVideoFrameRate().ticksPerFrame;
-    } else if (sequence.getTimebase) {
-      const raw = parseFloat(await sequence.getTimebase());
-      if (!isNaN(raw) && raw > 0) {
-        // Adobe documents getTimebase() as the sequence timebase, but version
-        // semantics for the returned units have varied (ticks-per-second
-        // ~1e7–1e8, or the frame rate itself). Normalize using the Adobe tick
-        // clock (25,401,600 ticks/sec) when the value is clearly in the
-        // ticks range; otherwise treat it as the frame rate directly.
-        const TICK_CLOCK = 254016000;
-        frameRateVal = raw > 1e5 ? TICK_CLOCK / raw : raw;
-        ticksPerFrame = Math.round(TICK_CLOCK / frameRateVal);
-      }
-    }
-  } catch {
-    // Keep 25 fps fallback
+    timecodeInfo = await getSequenceFrameRate(sequence);
+  } catch (frErr) {
+    throw new Error(
+      `Cannot build rebuild plan: failed to determine sequence frame rate. ` +
+      `${frErr instanceof Error ? frErr.message : String(frErr)}`
+    );
   }
+  const frameRateVal = timecodeInfo.frameRate;
+  const ticksPerFrame = timecodeInfo.ticksPerFrame;
 
   return {
     sequenceId: getSequenceId(sequence),
@@ -335,6 +337,7 @@ export async function buildRebuildPlan(
     newDuration: removesAll ? 0 : originalDuration - removed,
     frameRate: frameRateVal,
     ticksPerFrame,
+    timecodeInfo,
     createdAt: Date.now(),
   };
 }
@@ -421,9 +424,17 @@ function secondsToFrameAlignedTick(ppro: any, seconds: number, frameRate: any): 
   return raw.alignToNearestFrame(frameRate);
 }
 
-function secondsToTick(ppro: any, seconds: number, frameRateValue: number): any {
-  const frameIndex = Math.max(0, Math.round(seconds * frameRateValue));
-  const frameRate = ppro.FrameRate.createWithValue(frameRateValue);
+/**
+ * Converts seconds to a Premiere TickTime object using the corrected
+ * Adobe tick clock (254,016,000,000 ticks/sec).
+ *
+ * @param ppro - The Premiere Pro API object.
+ * @param seconds - Time in seconds.
+ * @param timecodeInfo - Frame rate and ticks-per-frame from getSequenceFrameRate().
+ */
+function secondsToTickTime(ppro: any, seconds: number, timecodeInfo: TimecodeInfo): any {
+  const frameIndex = Math.max(0, Math.round(seconds * timecodeInfo.frameRate));
+  const frameRate = ppro.FrameRate.createWithValue(timecodeInfo.frameRate);
   return ppro.TickTime.createWithFrameAndFrameRate(frameIndex, frameRate);
 }
 
@@ -453,20 +464,48 @@ function getSequenceId(sequence: any): string {
 /**
  * Resolves linked audio↔video partners for a given primary track item.
  *
- * Strategy (no "getLinkedClips()" API exists in UXP):
- *   1. Use ProjectItem.getId() as the ground-truth identity.
- *   2. A linked audio item that shares the same ProjectItem ID as the
- *      selected video item is its linked partner, and vice-versa.
- *   3. We scan ALL audio (or video) tracks — not just the matching index —
- *      so multi-track layouts are handled correctly.
- *   4. If no unique match is found, confidence = "ambiguous" and we return
- *      an empty linked list (never modify an ambiguous clip).
+ * # Limitation — no native linked-clip API in UXP
+ *
+ * Adobe Premiere Pro's UXP API does NOT expose a `getLinkedClips()` or
+ * equivalent method (verified against @adobe/premierepro v27.0.0 premierepro.d.ts
+ * and Adobe's published documentation for Premiere 25.6–26.3).
+ *
+ * YeneCut approximates linkage using:
+ *   1. ProjectItem.getId() — same project item ID.
+ *   2. Matching sequence start/end time (±0.1s tolerance).
+ *   3. Matching source in/out points (±0.1s tolerance).
+ *
+ * This heuristic correctly handles camera A/V tracks recorded simultaneously,
+ * but MAY produce false positives in edge cases (e.g., the same source clip
+ * placed at the same position on two different tracks intentionally but
+ * independently). Because of this uncertainty:
+ *
+ *   - `resolveLinkedClips()` returns `confidence = "ambiguous"` whenever the
+ *     match is not unique or the resolver encounters an error.
+ *   - Clips with `confidence = "ambiguous"` are NEVER modified.
+ *   - Only the user-selected primary clip is modified when link is ambiguous.
+ *
+ * # User-controlled linked-media behavior
+ *
+ * Pass `allowLinkedModification = true` (default: true) to opt into automatic
+ * linked-partner co-editing when the resolver is confident.
+ * Pass `allowLinkedModification = false` to restrict all edits to the primary
+ * clip only, regardless of resolver confidence — useful for unlinked audio workflows.
+ *
+ * @param allowLinkedModification - When false, always return empty linked list.
  */
 async function resolveLinkedClips(
   sequence: any,
   ppro: any,
-  primary: LinkedTrackItem
+  primary: LinkedTrackItem,
+  allowLinkedModification: boolean = true
 ): Promise<{ linked: LinkedTrackItem[]; confidence: LinkConfidence }> {
+  // Safety: if the caller opts out of linked-media modification, never touch
+  // any partner clip regardless of what the heuristic finds.
+  if (!allowLinkedModification) {
+    return { linked: [], confidence: "ambiguous" };
+  }
+
   const linked: LinkedTrackItem[] = [];
   try {
     const isVideo = primary.trackType === "video";
@@ -493,6 +532,8 @@ async function resolveLinkedClips(
           // Multiple instances of the same source media may exist on the timeline.
           // A verified linked partner MUST synchronize with the primary clip's
           // sequence position AND source in/out range.
+          // Without a true linked-clip API this is the strongest available signal,
+          // but it cannot guarantee linkage in all Premiere project configurations.
           const timeMatch =
             Math.abs(startTime.seconds - primary.startInSequence) < 0.1 &&
             Math.abs(endTime.seconds - primary.endInSequence) < 0.1;
@@ -517,7 +558,14 @@ async function resolveLinkedClips(
       }
     }
     if (linked.length > 2) {
-      console.warn(`[YeneCut] LinkedClipResolver: Found ${linked.length} candidates for clipId ${primary.clipId}. Treating as ambiguous.`);
+      // More than one candidate found across tracks — cannot determine which is
+      // the genuine linked partner without a native API. Fall back to ambiguous.
+      console.warn(
+        `[YeneCut] LinkedClipResolver: Found ${linked.length} candidates for clipId ${primary.clipId}. ` +
+        "Treating as ambiguous — only the primary clip will be modified. " +
+        "This is a known limitation of the UXP API (no getLinkedClips() available). " +
+        "To co-edit the linked partner, use an explicit linked-media edit in Premiere Pro."
+      );
       return { linked: [], confidence: "ambiguous" };
     }
     return { linked, confidence: linked.length > 0 ? "verified" : "ambiguous" };
@@ -730,7 +778,8 @@ export async function applySilenceCuts(
   regions: CutRegion[],
   targetClip?: ClipInfo | null,
   frameRate: number = 25,
-  minSilenceDuration: number = 0
+  minSilenceDuration: number = 0,
+  allowLinkedModification: boolean = false
 ): Promise<SilenceCutResult> {
   const ppro = getPremiere();
   const project = await getActiveProject();
@@ -807,7 +856,14 @@ export async function applySilenceCuts(
   // Build a read-only rebuild plan before touching anything
   let plan: RebuildPlan | null = null;
   try {
-    plan = await buildRebuildPlan(sequence, ppro, targetClip, sequenceRegions, minSilenceDuration);
+    plan = await buildRebuildPlan(
+      sequence,
+      ppro,
+      targetClip,
+      sequenceRegions,
+      minSilenceDuration,
+      allowLinkedModification
+    );
   } catch (planErr) {
     return {
       success: false,
@@ -881,36 +937,12 @@ export async function applySilenceCuts(
   }
 
   // Execute the rebuild inside a single named transaction (atomic undo).
+  // ALL action-factory calls (createRemoveItemsAction, createOverwriteItemAction,
+  // createSetInPointAction, createSetOutPointAction, createSetInOutPointsAction)
+  // MUST run inside project.lockedAccess() on Premiere 26.3+. The TrackItemSelection
+  // is created and consumed within the same locked callback scope so the selection
+  // handle is never used outside the lock.
   const editor = ppro.SequenceEditor.getEditor(sequence);
-
-  // Build removal actions (selections are valid within the callback scope).
-  const removalActions: any[] = [];
-  try {
-    for (const work of workItems) {
-      let removalAction: any = null;
-      const ok = ppro.TrackItemSelection.createEmptySelection((sel: any) => {
-        if (sel.addItem(work.item, false)) {
-          removalAction = editor.createRemoveItemsAction(sel, false, work.mediaType);
-        }
-      });
-      if (!ok || !removalAction) {
-        return {
-          success: false,
-          message: `Unable to create a Premiere track-item selection for ${work.clipId}. Apply cancelled.`,
-          cutsApplied: 0,
-          noOp: false,
-        };
-      }
-      removalActions.push(removalAction);
-    }
-  } catch (selectErr) {
-    return {
-      success: false,
-      message: `Failed to create removal actions: ${selectErr instanceof Error ? selectErr.message : String(selectErr)}`,
-      cutsApplied: 0,
-      noOp: false,
-    };
-  }
 
   let executedOk = false;
   let execError: string | null = null;
@@ -918,28 +950,52 @@ export async function applySilenceCuts(
     project.lockedAccess(() => {
       try {
         executedOk = project.executeTransaction((compoundAction: any) => {
-          // Step A: remove the original items (non-ripple: the span opens up).
-          for (const removalAction of removalActions) {
+          // Step A: Create removal actions and register them — all inside the lock.
+          for (const work of workItems) {
+            let removalAction: any = null;
+            const ok = ppro.TrackItemSelection.createEmptySelection((sel: any) => {
+              if (sel.addItem(work.item, false)) {
+                removalAction = editor.createRemoveItemsAction(sel, false, work.mediaType);
+              }
+            });
+            if (!ok || !removalAction) {
+              throw new Error(
+                `Unable to create Premiere track-item selection for clip ${work.clipId}. Apply cancelled.`
+              );
+            }
             compoundAction.addAction(removalAction);
           }
 
-          // Step B: reinsert trimmed speech segments at shifted positions.
+          // Step B: Reinsert trimmed speech segments at shifted positions.
+          // Uses secondsToTickTime with the validated timecodeInfo (correct tick clock).
           if (!plan.removesAll) {
             for (const work of workItems) {
               for (const seg of plan.rebuildSegments) {
-                compoundAction.addAction(work.projectItem.createSetInPointAction(ppro.TickTime.createWithSeconds(seg.sourceStart)));
-                compoundAction.addAction(work.projectItem.createSetOutPointAction(ppro.TickTime.createWithSeconds(seg.sourceEnd)));
-                const seqTick = secondsToTick(ppro, seg.seqStart, plan.frameRate);
+                compoundAction.addAction(
+                  work.projectItem.createSetInPointAction(
+                    secondsToTickTime(ppro, seg.sourceStart, plan.timecodeInfo)
+                  )
+                );
+                compoundAction.addAction(
+                  work.projectItem.createSetOutPointAction(
+                    secondsToTickTime(ppro, seg.sourceEnd, plan.timecodeInfo)
+                  )
+                );
+                const seqTick = secondsToTickTime(ppro, seg.seqStart, plan.timecodeInfo);
                 const videoTrackIndex = work.trackType === "video" ? work.trackIndex : -1;
                 const audioTrackIndex = work.trackType === "audio" ? work.trackIndex : -1;
-                compoundAction.addAction(editor.createOverwriteItemAction(work.projectItem, seqTick, videoTrackIndex, audioTrackIndex));
+                compoundAction.addAction(
+                  editor.createOverwriteItemAction(work.projectItem, seqTick, videoTrackIndex, audioTrackIndex)
+                );
               }
             }
           }
 
-          // Step C: restore the original ProjectItem in/out points.
+          // Step C: Restore the original ProjectItem in/out points.
           for (const work of workItems) {
-            compoundAction.addAction(work.projectItem.createSetInOutPointsAction(work.origInPoint, work.origOutPoint));
+            compoundAction.addAction(
+              work.projectItem.createSetInOutPointsAction(work.origInPoint, work.origOutPoint)
+            );
           }
         }, "YeneCut: Remove Silence");
       } catch (txErr) {
@@ -982,7 +1038,7 @@ export async function applySilenceCuts(
       `Clip duration: ${plan.originalDuration.toFixed(2)}s → ${plan.newDuration.toFixed(2)}s. ` +
       (plan.linkConfidence === "verified"
         ? `Linked ${plan.linkedItems.length} audio/video partner(s) also rebuilt. `
-        : "Linked partner not found or ambiguous - only primary clip modified. ") +
+        : "Linked partner not found or ambiguous — only primary clip modified. ") +
       (verification.verified
         ? "Timeline verified after edit."
         : `Timeline verification incomplete: ${verification.detail}. Use Ctrl+Z to undo.`),
@@ -1006,7 +1062,8 @@ export async function previewSilenceCutsAsMarkers(
   regions: CutRegion[],
   targetClip?: ClipInfo | null,
   frameRate: number = 25,
-  minSilenceDuration: number = 0
+  minSilenceDuration: number = 0,
+  allowLinkedModification: boolean = false
 ): Promise<boolean> {
   const ppro = getPremiere();
   const project = await getActiveProject();
@@ -1031,7 +1088,14 @@ export async function previewSilenceCutsAsMarkers(
   if (sequenceRegions.length === 0) return false;
 
   try {
-    const plan = await buildRebuildPlan(sequence, ppro, targetClip as ClipInfo, sequenceRegions, minSilenceDuration);
+    const plan = await buildRebuildPlan(
+      sequence,
+      ppro,
+      targetClip as ClipInfo,
+      sequenceRegions,
+      minSilenceDuration,
+      allowLinkedModification
+    );
     if (!plan) return false;
 
     const markersOwner = await ppro.Markers.getMarkers(sequence);

@@ -48,7 +48,7 @@ Local AI Engine (FastAPI → apps/ai-engine/)
 
 ### 2.1 Prerequisites
 
-- Windows 11, Node.js 18+ (v22 recommended), Python 3.10+ (3.13 recommended), FFmpeg on PATH (optional for non-WAV).
+- Windows 11, Node.js 20.19+ or 22.12+ (v22 LTS recommended for Vite 8), Python 3.10+ (3.13 recommended), FFmpeg on PATH (optional for non-WAV).
 
 ### 2.2 First setup (idempotent)
 
@@ -85,8 +85,8 @@ See `INSTALLATION.md` § 5. After `npm run build --prefix apps\premiere-plugin`,
 ```powershell
 npm run build --prefix apps\premiere-plugin   # rebuild plugin dist
 npm run typecheck --prefix apps\premiere-plugin
-npm test --prefix apps\premiere-plugin        # vitest (72 tests)
-& 'apps\ai-engine\.venv\Scripts\python.exe' -m pytest apps\ai-engine\tests -q --rootdir=apps\ai-engine  # 89 tests
+npm test --prefix apps\premiere-plugin        # vitest (107 tests across 7 files)
+& 'apps\ai-engine\.venv\Scripts\python.exe' -m pytest apps\ai-engine\tests -q --rootdir=apps\ai-engine  # 95 tests across 8 files
 .\scripts\windows\build-plugin.ps1            # vite build + validation
 .\scripts\windows\package-distribution.ps1    # build YeneCut-AI.ccx + zip
 ```
@@ -106,8 +106,8 @@ npm test --prefix apps\premiere-plugin        # vitest (72 tests)
 
 | Suite | Location | What it covers |
 | :--- | :--- | :--- |
-| Plugin tests | `apps/premiere-plugin` (vitest, 72 tests) | Version parsing, compatibility service, rebuild-plan math (Phase 3 acceptance case), silence interval mapping, identity tests, freshness tests, Amharic pipeline, caption formats, panel rendering |
-| Python tests | `apps/ai-engine\tests` (pytest, 89 tests) | Engine token management (`test_engine_token.py`), silence analyzer, Amharic processor, caption segmenter, canonical pipeline, security validation (symlink/UNC/reserved names), health endpoint, regressions |
+| Plugin tests | `apps/premiere-plugin` (vitest, 107 tests) | Timebase conversion (28 tests), version parsing, compatibility service, rebuild-plan math, silence interval mapping, identity tests, freshness & action-locking tests, client safety, panel rendering |
+| Python tests | `apps/ai-engine\tests` (pytest, 95 tests) | Engine token management (`test_engine_token.py`), silence analyzer, Amharic processor, caption segmenter, canonical pipeline (no fabricated word timings), security validation (symlink/UNC/reserved names), health endpoint, regressions |
 
 ### Level 2 — Mocked Premiere integration tests (green)
 
@@ -116,10 +116,11 @@ npm test --prefix apps\premiere-plugin        # vitest (72 tests)
 - `verifyPlanFreshness` — stale plan rejection (moved/trimmed clip, missing track, linked drift)
 - Atomic transaction pattern (`executeTransaction` with named "YeneCut: Remove Silence")
 - Multi-instance isolation (same-source-media separation)
+- Project action locking contract (all action factories invoked inside `lockedAccess`)
 
 ### Level 3 — Real Premiere host tests (manual, NOT RUN)
 
-`docs/testing/PREMIERE_PRO_VALIDATION_PLAN.md` — LIV-01…LIV-10: manifest load, clip resolution, silence markers, clip-level isolation, atomic undo, frame accuracy, Amharic captions, font rendering, error recovery. **Each row is marked "NOT TESTED" without a live host.** Run on real installations before production release.
+`docs/testing/PREMIERE_PRO_VALIDATION_PLAN.md` — all 14 LIV validation tests (LIV-01…LIV-14): manifest load, clip resolution, silence markers, marker cleanup, clip-level isolation, atomic undo, frame accuracy across frame rates, Amharic captions, font rendering, error recovery, compatibility panel, duplicate-instance guard, speed-ramp guard, and rebuild duration verification. **Each row is marked "NOT TESTED" without a live host.** Run on real installations before production release.
 
 ---
 

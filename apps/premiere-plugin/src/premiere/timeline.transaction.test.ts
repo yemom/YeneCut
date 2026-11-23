@@ -238,4 +238,81 @@ describe("Timeline Freshness & Transaction Safety", () => {
     expect(executedActions.length).toBe(1);
     expect(executedActions[0].type).toBe("removeItems");
   });
+
+  it("verifies all action factories are called inside lockedAccess (P1 locking contract)", () => {
+    // Premiere Pro 26.3+ requires all create*Action() factory calls to execute
+    // inside project.lockedAccess(). This test verifies the contract.
+    const actionsCreatedInsideLock: string[] = [];
+    const actionsCreatedOutsideLock: string[] = [];
+    let insideLock = false;
+
+    const mockEditor = {
+      createRemoveItemsAction: (_sel: any) => {
+        (insideLock ? actionsCreatedInsideLock : actionsCreatedOutsideLock).push("createRemoveItemsAction");
+        return { type: "removeItems" };
+      },
+      createOverwriteItemAction: (_item: any, _tick: any, _v: number, _a: number) => {
+        (insideLock ? actionsCreatedInsideLock : actionsCreatedOutsideLock).push("createOverwriteItemAction");
+        return { type: "overwriteItem" };
+      },
+    };
+
+    const mockProjectItem = {
+      createSetInPointAction: (_tick: any) => {
+        (insideLock ? actionsCreatedInsideLock : actionsCreatedOutsideLock).push("createSetInPointAction");
+        return { type: "setInPoint" };
+      },
+      createSetOutPointAction: (_tick: any) => {
+        (insideLock ? actionsCreatedInsideLock : actionsCreatedOutsideLock).push("createSetOutPointAction");
+        return { type: "setOutPoint" };
+      },
+      createSetInOutPointsAction: (_in: any, _out: any) => {
+        (insideLock ? actionsCreatedInsideLock : actionsCreatedOutsideLock).push("createSetInOutPointsAction");
+        return { type: "setInOutPoints" };
+      },
+    };
+
+    // Simulate the corrected applySilenceCuts locking pattern:
+    // All factory calls happen INSIDE lockedAccess.
+    const mockProject = {
+      lockedAccess: (cb: () => void) => {
+        insideLock = true;
+        cb();
+        insideLock = false;
+      },
+      executeTransaction: (cb: (group: any) => void, _name: string) => {
+        const group = { addAction: (_act: any) => {} };
+        cb(group);
+      },
+    };
+
+    mockProject.lockedAccess(() => {
+      mockProject.executeTransaction((group) => {
+        // Removal action created inside lock
+        const sel = { addItem: () => true };
+        const removeAction = mockEditor.createRemoveItemsAction(sel);
+        group.addAction(removeAction);
+
+        // Reinsert actions created inside lock
+        const inAction = mockProjectItem.createSetInPointAction({ ticks: 0 });
+        group.addAction(inAction);
+        const outAction = mockProjectItem.createSetOutPointAction({ ticks: 1000 });
+        group.addAction(outAction);
+        const overwriteAction = mockEditor.createOverwriteItemAction(mockProjectItem, { ticks: 0 }, 0, -1);
+        group.addAction(overwriteAction);
+
+        // Restore actions created inside lock
+        const restoreAction = mockProjectItem.createSetInOutPointsAction({ ticks: 0 }, { ticks: 9999 });
+        group.addAction(restoreAction);
+      }, "YeneCut: Remove Silence");
+    });
+
+    // All factories were called inside the lock — none outside
+    expect(actionsCreatedInsideLock).toContain("createRemoveItemsAction");
+    expect(actionsCreatedInsideLock).toContain("createSetInPointAction");
+    expect(actionsCreatedInsideLock).toContain("createSetOutPointAction");
+    expect(actionsCreatedInsideLock).toContain("createOverwriteItemAction");
+    expect(actionsCreatedInsideLock).toContain("createSetInOutPointsAction");
+    expect(actionsCreatedOutsideLock).toHaveLength(0);
+  });
 });

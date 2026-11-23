@@ -112,6 +112,7 @@ export default function App() {
 
   // Silence state
   const [silenceSettings, setSilenceSettings] = useState<SilenceSettings>(defaultSilenceSettings);
+  const [includeLinkedMedia, setIncludeLinkedMedia] = useState<boolean>(false);
   const [silenceRegions, setSilenceRegions] = useState<SilenceRegion[]>([]);
   const [silenceDuration, setSilenceDuration] = useState<number>(0);
   const [removable, setRemovable] = useState<number>(0);
@@ -269,7 +270,13 @@ export default function App() {
     setApplyBusy(true);
     setApplyMessage("");
     try {
-      const result = await applySilenceCuts(silenceRegions, selectedClip, parseFloat(frameRate) || 25, silenceSettings.min_silence_duration);
+      const result = await applySilenceCuts(
+        silenceRegions,
+        selectedClip,
+        parseFloat(frameRate) || 25,
+        silenceSettings.min_silence_duration,
+        includeLinkedMedia
+      );
       setApplyMessage(result.message);
       if (result.rebuild) {
         setSilencePlan({
@@ -291,7 +298,13 @@ export default function App() {
       setApplyMessage("⚠️ Please select a clip on the timeline first.");
       return;
     }
-    const success = await previewSilenceCutsAsMarkers(silenceRegions, selectedClip, parseFloat(frameRate) || 25, silenceSettings.min_silence_duration);
+    const success = await previewSilenceCutsAsMarkers(
+      silenceRegions,
+      selectedClip,
+      parseFloat(frameRate) || 25,
+      silenceSettings.min_silence_duration,
+      includeLinkedMedia
+    );
     setApplyMessage(
       success
         ? "✅ Preview markers added to the sequence. They mark where speech segments will go. Your media clips are NOT modified. Click 'Clear Markers' to remove them anytime."
@@ -653,6 +666,9 @@ export default function App() {
               <label><input type="checkbox" checked={silenceSettings.preserve_breathing} onChange={(e) => setSilenceSettings({ ...silenceSettings, preserve_breathing: e.target.checked })} /> Preserve breathing (recommended)</label>
               <label><input type="checkbox" checked={silenceSettings.preserve_background_music} onChange={(e) => setSilenceSettings({ ...silenceSettings, preserve_background_music: e.target.checked })} /> Protect background music &amp; B-roll</label>
               <label><input type="checkbox" checked={silenceSettings.preserve_short_pauses} onChange={(e) => setSilenceSettings({ ...silenceSettings, preserve_short_pauses: e.target.checked })} /> Preserve short pauses</label>
+              <label title="When checked, attempts to co-cut matching audio/video on other tracks. Default is OFF: only the selected clip is modified (recommended because UXP has no native linked-clip API).">
+                <input type="checkbox" checked={includeLinkedMedia} onChange={(e) => setIncludeLinkedMedia(e.target.checked)} /> Also cut linked audio/video (heuristic)
+              </label>
             </div>
             <div className="actions">
               <button disabled={silenceBusy || !mediaPath} onClick={() => void runSilenceAnalysis()}>

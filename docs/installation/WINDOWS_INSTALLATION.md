@@ -8,7 +8,7 @@
 
 - **OS:** Windows 11 (64-bit) or Windows 10 (64-bit version 21H2+).
 - **Adobe Premiere Pro:** 25.6+ (required — the manifest `minVersion`).
-- **Node.js:** v18+ (v22 LTS recommended).
+- **Node.js:** v20.19+ or v22.12+ (v22 LTS recommended for Vite 8).
 - **Python:** 3.10+ (3.11 / 3.13 recommended).
 - **FFmpeg:** Installed and available on PATH (for non-WAV media). Helper: `scripts\windows\setup-ffmpeg.ps1`.
 
