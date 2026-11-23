@@ -21,7 +21,7 @@ It prints `[PASS]`, `[WARN]`, or `[FAIL]` per item:
 | Requirement | Recommended | Notes |
 | :--- | :--- | :--- |
 | OS | Windows 11 64-bit (or Windows 10 21H2+) | |
-| Node.js | v18+ (v22 LTS recommended) | Installed via npm for the plugin build |
+| Node.js | v20.19+ or v22.12+ (v22 LTS recommended for Vite 8) | Installed via npm for the plugin build |
 | npm | v10+ | Comes with Node.js |
 | Python | 3.10+ (3.13 recommended) | For the local AI engine |
 | FFmpeg | v6+ on PATH | Needed for non-WAV media (mp4, mov, etc.) — install via the helper: `.\scripts\windows\setup-ffmpeg.ps1` |

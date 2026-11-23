@@ -39,13 +39,16 @@ if ($os.Caption -match "Windows (10|11|Server)") {
 # 2. Check Node.js
 Write-Info "[2/5] Checking Node.js..."
 try {
-    $nodeVersion = node -v 2>$null
-    if ($nodeVersion -match "v(\d+)") {
+    $nodeVersion = (node -v 2>$null).Trim()
+    if ($nodeVersion -match "v(\d+)\.(\d+)") {
         $major = [int]$matches[1]
-        if ($major -ge 18) {
-            Write-Success "Node.js $nodeVersion (supported)"
+        $minor = [int]$matches[2]
+        # Vite 8 requirement: Node 20.19+ or 22.12+ (or newer major like 23+)
+        $supported = ($major -eq 20 -and $minor -ge 19) -or ($major -eq 22 -and $minor -ge 12) -or ($major -ge 23)
+        if ($supported) {
+            Write-Success "Node.js $nodeVersion (Vite 8 compatible)"
         } else {
-            Write-Fail "Node.js 18+ required (found $nodeVersion). Please install Node.js 22 LTS."
+            Write-Fail "Node.js 20.19+ or 22.12+ required by Vite 8 (found $nodeVersion). Please install Node.js 22 LTS."
             $allPassed = $false
         }
     } else {

@@ -25,45 +25,59 @@ LANGUAGE_MAP = {
 
 
 def normalize_language_code(code: str | None) -> str:
-    if not code or code.strip() in ("??-??", "??", "unknown", ""):
+    """Normalize a language code to a BCP-47 string.
+
+    - ``None`` or empty → ``"am-ET"``  (YeneCut default: Amharic / Ethiopia)
+    - ``"unknown"``     → ``"und"``    (explicitly unknown language)
+    - Known codes       → mapped BCP-47 value.
+    - Unrecognised codes are returned as-is (pass-through).
+    """
+    if not code or code.strip() in ("??-??", "??", ""):
         return "am-ET"  # Default to Amharic (Ethiopia) for YeneCut
     normalized = code.strip().lower()
     return LANGUAGE_MAP.get(normalized, code.strip())
 
 
 def _build_words(caption: dict, start: float, end: float) -> list[TranscriptWord]:
-    """Build word-level timings for a caption.
+    """Build word-level entries for a caption.
 
-    Uses real word timings when the engine supplied them; otherwise splits the
-    caption text into tokens and distributes the segment duration evenly.
+    Rules (strict — no fabricated data):
+    - When the ASR engine supplies word-level timings, use them exactly.
+    - When word timings are absent, return an empty list.
+      Fabricating timestamps or confidence values is explicitly forbidden
+      because Premiere Pro uses word timings for caption alignment; invented
+      values would cause mis-timed captions and mislead downstream editors.
+
+    Args:
+        caption: Raw caption dict from the request payload.
+        start:   Caption-level start time (seconds). Used as a fallback for
+                 word.start when a word entry is missing its ``start`` field.
+        end:     Caption-level end time (seconds). Used as a fallback for
+                 word.end when a word entry is missing its ``end`` field.
+
+    Returns:
+        List of ``TranscriptWord`` objects with real timings, or an empty list
+        when the ASR engine did not supply word-level data.
     """
-    words: list[TranscriptWord] = []
     words_input = caption.get("words", [])
-    if words_input:
-        for idx, w in enumerate(words_input):
-            w_start = float(w.get("start", start))
-            w_end = float(w.get("end", end))
-            word_obj = TranscriptWord(
+    if not words_input:
+        # No word-level data from the ASR engine — do NOT invent timestamps.
+        return []
+
+    words: list[TranscriptWord] = []
+    for w in words_input:
+        w_start = float(w.get("start", start))
+        w_end = float(w.get("end", end))
+        # Preserve real ASR confidence; never fabricate a value.
+        confidence = float(w["confidence"]) if w.get("confidence") is not None else None
+        words.append(
+            TranscriptWord(
                 start=w_start,
                 end=w_end,
                 text=str(w.get("text", "")).strip(),
-                confidence=float(w["confidence"])
-                if w.get("confidence") is not None
-                else None,
+                confidence=confidence,
             )
-            words.append(word_obj)
-    else:
-        tokens = text.split() if (text := str(caption.get("text", "")).strip()) else []
-        if tokens:
-            step = (end - start) / len(tokens)
-            for index, token in enumerate(tokens):
-                words.append(
-                    TranscriptWord(
-                        start=start + index * step,
-                        end=start + (index + 1) * step,
-                        text=token,
-                    )
-                )
+        )
     return words
 
 

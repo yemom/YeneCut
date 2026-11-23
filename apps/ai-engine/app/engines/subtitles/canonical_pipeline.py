@@ -90,27 +90,13 @@ class CanonicalTranscript:
                     if w.confidence is not None:
                         word_obj["confidence"] = round(float(w.confidence), 4)
                     words_data.append(word_obj)
-            else:
-                tokens = text.split()
-                if tokens:
-                    step = (seg.end - seg.start) / len(tokens)
-                    for index, token in enumerate(tokens):
-                        w_start = round(seg.start + index * step, 3)
-                        w_end = round(w_start + step, 3)
-                        words_data.append({
-                            "duration": round(w_end - w_start, 3),
-                            "eos": index == len(tokens) - 1,
-                            "start": w_start,
-                            "tags": [],
-                            "text": token,
-                            "type": "word",
-                        })
 
             out_segments.append({
                 "duration": round(seg.end - seg.start, 3),
                 "language": lang_code,
                 "speaker": speaker_id,
                 "start": round(seg.start, 3),
+                "text": text,
                 "words": words_data,
             })
 

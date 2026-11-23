@@ -7,7 +7,7 @@
 | **Operating System** | Windows 10 64-bit (21H2+) | Windows 11 64-bit | Verified supported |
 | **Adobe Premiere Pro** | v25.6.0 | v25.6.0 – v26.2+ | Manifest v5 (v24.x not supported due to manifest minVersion) |
 | **UXP Runtime** | v7.0 | v8.0+ | Verified supported |
-| **Node.js** | v18.0.0 | v22 LTS | Verified supported |
+| **Node.js** | v20.19.0 / v22.12.0 | v22 LTS | Verified supported (Vite 8 requirement) |
 | **Python** | v3.10.0 | v3.11 / v3.13 | Verified supported |
 | **FFmpeg** | v4.4+ | v6.0+ | Recommended for non-WAV media |
 
@@ -28,9 +28,9 @@ The UXP plugin manifest (`apps/premiere-plugin/public/manifest.json`) strictly d
 ### Frame-Rate Resolution & Timeline Timebase
 Adobe Premiere Pro introduced `SequenceSettings.getVideoFrameRate()` in v26.2. Versions 25.6.0–26.1.x do not expose this method. YeneCut implements a dual-mode fallback strategy to ensure frame accuracy across the supported host range:
 
-1. **Host v26.2+**: Calls `sequence.getSettings().getVideoFrameRate()` to obtain exact sequence frame rate.
-2. **Host v25.6.0 – v26.1.x**: Calls `sequence.getTimebase()` to obtain ticks-per-frame integer, calculating frame rate via `254016000000 / timebaseTicks` with sub-tick accuracy.
-3. **Safety Fallback**: If sequence metadata is locked or inaccessible, defaults to target clip frame rate or sequence standard 25 fps, logging a diagnostic note.
+1. **Host v26.2+**: Calls `sequence.getSettings().getVideoFrameRate()` to obtain exact sequence frame rate and ticksPerFrame.
+2. **Host v25.6.0 – v26.1.x**: Calls `sequence.getTimebase()` to obtain ticks-per-frame integer, calculating frame rate via Adobe's exact internal tick clock: `254,016,000,000 / Number(timebaseTicks)`.
+3. **Safety Enforcement**: If sequence metadata is inaccessible or produces an out-of-range frame rate, the operation safely aborts with an explanatory error rather than silently defaulting to 25 fps.
 
 ### UXP API Implementation Evidence
 | Capability | API Method / Contract | Host Availability | Validation Method |

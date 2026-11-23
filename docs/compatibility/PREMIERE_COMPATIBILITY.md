@@ -79,7 +79,9 @@ All feature detection is null-safe and never assumes an API exists — warnings 
 
 ### 25.6 – 26.1.x: frame-rate fallback via `Sequence.getTimebase()`
 
-`SequenceSettings.getVideoFrameRate()` is "Since 26.2", so on 25.6–26.1.x the plugin reads `Sequence.getTimebase()` (Since 25.6). Adobe documentation does not specify the returned units unambiguously (it has varied between ticks-per-second and frame-rate values across versions); the plugin normalizes using the Adobe tick clock (25,401,600 ticks/sec) when the value is in the ticks range, otherwise treats it as the frame rate directly. **Status: PARTIAL, NOT TESTED** — this path needs a live host to validate.
+`SequenceSettings.getVideoFrameRate()` is "Since 26.2", so on 25.6–26.1.x the plugin reads `Sequence.getTimebase()` (Since 25.6). `Sequence.getTimebase()` returns ticks-per-frame as a string. The plugin derives the frame rate using Adobe's exact internal tick clock: **`254,016,000,000` ticks per second**:
+$$\text{frameRate} = \frac{254,016,000,000}{\text{Number}(await\ sequence.getTimebase())}$$
+This formula yields exact integer frame rates for 24 fps (10,584,000,000 ticks), 25 fps (10,160,640,000 ticks), 50 fps (5,080,320,000 ticks), and exact fractional frame rates for 23.976 fps (10,594,617,600 ticks), 29.97 fps (8,475,694,080 ticks), and 59.94 fps (4,237,847,040 ticks). If the derived frame rate is out of valid bounds [1.0, 240.0], the plugin explicitly rejects it rather than silently falling back to 25 fps. **Status: PARTIAL (by API evidence, NOT TESTED on live host)** — requires Level 3 live-host testing (LIV-07).
 
 ### 26.3: `Sequence.setSelection` became synchronous
 
