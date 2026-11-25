@@ -8,8 +8,8 @@ Beginner-friendly guide for using YeneCut AI inside Adobe Premiere Pro. Everythi
 
 1. Launch **Adobe Premiere Pro** (25.6 or newer).
 2. Open a project and a sequence.
-3. Go to **Window → Extensions → YeneCut AI**.
-   - If the panel doesn't appear, use the **Extensions** menu and pick **YeneCut AI (Floating)**, or press **F2** and double-click YeneCut.
+3. Go to **Window → UXP Plugins → YeneCut AI** (or **Window → UXP Plugins (Beta) → YeneCut AI**).
+   - If the panel doesn't appear, ensure the plugin is loaded in UDT (via `apps\premiere-plugin\dist\manifest.json`) or installed via Creative Cloud Desktop.
 
 The panel opens on the **Home** tab. You should see:
 
@@ -39,7 +39,7 @@ The panel opens on the **Home** tab. You should see:
    - removes the original clip (ripple = off — the space opens up)
    - reinserts the trimmed speech segments contiguously at shifted positions
    - verifies the result on the timeline and reports what happened
-   - everything is undone in **one Ctrl+Z**
+   - all timeline mutations are grouped in a single `executeTransaction` for one-step **Ctrl+Z** undo (subject to live Premiere host verification)
 7. Done — the timeline now has the silence removed.
 
 ### Safety guarantees (what YeneCut will and won't do)
@@ -151,9 +151,9 @@ Quick list of what you'll see:
 
 ## 6. Privacy & Performance Notes
 
-- **100% local:** all processing happens on your machine. No external cloud calls.
+- **Loopback-only local processing:** audio and transcript processing runs locally on `127.0.0.1:8765` with default-deny path authorization. No external cloud calls.
 - **Adobe version compatibility:** the panel shows Adobe Premiere Pro version, UXP runtime version, and capability badges ("Adobe Premiere Pro Status" card).
-- **Non-destructive preview:** markers don't modify your timeline; you can undo everything with one Ctrl+Z.
+- **Non-destructive preview:** markers don't modify your timeline; timeline edits are grouped in a single `executeTransaction` for one-step `Ctrl+Z` undo (subject to live Premiere host verification).
 - **Resource use:** silence detection uses ~200 MB RAM per instance; transcription downloads ~250 MB of models (first run) and uses CPU (int8) or GPU if available.
 
 ---

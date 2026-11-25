@@ -43,9 +43,8 @@ def export_captions(request: CaptionExportRequest) -> dict:
         content = generate_ass(captions, request.style)
     output_path = None
     if request.output_path:
-        from app.core.security import validate_output_path
+        from app.core.security import write_validated_output
 
-        path = validate_output_path(request.output_path)
-        path.write_text(content, encoding="utf-8")
+        path = write_validated_output(request.output_path, content)
         output_path = str(path)
     return {"format": request.format, "content": content, "output_path": output_path}

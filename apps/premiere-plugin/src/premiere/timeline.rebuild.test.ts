@@ -13,6 +13,8 @@ import {
   computeRebuildSegments,
   computeSpeechSegments,
   totalSilenceRemoved,
+  verifyRebuildResult,
+  RebuildPlan,
   ClipInfo,
 } from "./timeline.service";
 
@@ -174,5 +176,323 @@ describe("totalSilenceRemoved", () => {
 
   it("is zero when there is no silence", () => {
     expect(totalSilenceRemoved(makeClip(), [])).toBeCloseTo(0, 5);
+  });
+});
+
+describe("Phase 2 — short-silence accounting (computeRebuildSegments + totalSilenceRemoved)", () => {
+  it("Case A: Clip 0-60s, short silence 20-22s, min 5s -> preserved, 0s removed, 60s new duration, no overlap", () => {
+    const clip = makeClip({ startInSequence: 0, endInSequence: 60, sourceInPoint: 0, sourceOutPoint: 60 });
+    const silences = [{ start: 20, end: 22 }];
+    const minSilence = 5;
+
+    const segments = computeRebuildSegments(clip, silences, minSilence);
+    const removed = totalSilenceRemoved(clip, silences, minSilence);
+    const newDuration = segments.reduce((sum, s) => sum + (s.seqEnd - s.seqStart), 0);
+
+    expect(segments).toHaveLength(2);
+    expect(segments[0]).toMatchObject({ seqStart: 0, seqEnd: 22, sourceStart: 0, sourceEnd: 22 });
+    expect(segments[1]).toMatchObject({ seqStart: 22, seqEnd: 60, sourceStart: 22, sourceEnd: 60 });
+    expect(removed).toBeCloseTo(0, 5);
+    expect(newDuration).toBeCloseTo(60, 5);
+    expect(segments[1].seqStart).toBeGreaterThanOrEqual(segments[0].seqEnd - 1e-6);
+  });
+
+  it("Case B: Clip 0-60s, long silence 20-25s, min 5s -> cut, 5s removed, 55s new duration", () => {
+    const clip = makeClip({ startInSequence: 0, endInSequence: 60, sourceInPoint: 0, sourceOutPoint: 60 });
+    const silences = [{ start: 20, end: 25 }];
+    const minSilence = 5;
+
+    const segments = computeRebuildSegments(clip, silences, minSilence);
+    const removed = totalSilenceRemoved(clip, silences, minSilence);
+    const newDuration = segments.reduce((sum, s) => sum + (s.seqEnd - s.seqStart), 0);
+
+    expect(segments).toHaveLength(2);
+    expect(segments[0]).toMatchObject({ seqStart: 0, seqEnd: 20, sourceStart: 0, sourceEnd: 20 });
+    expect(segments[1]).toMatchObject({ seqStart: 20, seqEnd: 55, sourceStart: 25, sourceEnd: 60 });
+    expect(removed).toBeCloseTo(5, 5);
+    expect(newDuration).toBeCloseTo(55, 5);
+  });
+
+  it("Case C: Short silence 20-22s and long silence 30-40s, min 5s -> 0-22, 22-30, 30-50, 10s removed, 50s new duration", () => {
+    const clip = makeClip({ startInSequence: 0, endInSequence: 60, sourceInPoint: 0, sourceOutPoint: 60 });
+    const silences = [{ start: 20, end: 22 }, { start: 30, end: 40 }];
+    const minSilence = 5;
+
+    const segments = computeRebuildSegments(clip, silences, minSilence);
+    const removed = totalSilenceRemoved(clip, silences, minSilence);
+    const newDuration = segments.reduce((sum, s) => sum + (s.seqEnd - s.seqStart), 0);
+
+    expect(segments).toHaveLength(3);
+    expect(segments[0]).toMatchObject({ seqStart: 0, seqEnd: 22, sourceStart: 0, sourceEnd: 22 });
+    expect(segments[1]).toMatchObject({ seqStart: 22, seqEnd: 30, sourceStart: 22, sourceEnd: 30 });
+    expect(segments[2]).toMatchObject({ seqStart: 30, seqEnd: 50, sourceStart: 40, sourceEnd: 60 });
+    expect(removed).toBeCloseTo(10, 5);
+    expect(newDuration).toBeCloseTo(50, 5);
+  });
+
+  it("Case D: Multiple short silences -> preserve all, 0s removed, ordered, contiguous, non-overlapping", () => {
+    const clip = makeClip({ startInSequence: 0, endInSequence: 60, sourceInPoint: 0, sourceOutPoint: 60 });
+    const silences = [
+      { start: 10, end: 12 },
+      { start: 25, end: 28 },
+      { start: 45, end: 46.5 },
+    ];
+    const minSilence = 5;
+
+    const segments = computeRebuildSegments(clip, silences, minSilence);
+    const removed = totalSilenceRemoved(clip, silences, minSilence);
+    const newDuration = segments.reduce((sum, s) => sum + (s.seqEnd - s.seqStart), 0);
+
+    expect(removed).toBeCloseTo(0, 5);
+    expect(newDuration).toBeCloseTo(60, 5);
+    expect(segments).toHaveLength(4);
+    expect(segments[0].seqStart).toBeCloseTo(0, 5);
+    expect(segments[segments.length - 1].seqEnd).toBeCloseTo(60, 5);
+    for (let i = 1; i < segments.length; i++) {
+      expect(segments[i].seqStart).toBeCloseTo(segments[i - 1].seqEnd, 5);
+      expect(segments[i].seqStart).toBeGreaterThanOrEqual(segments[i - 1].seqEnd - 1e-6);
+    }
+  });
+
+  it("Case E: Boundary case — silence exactly equal to minSilenceDuration is cuttable consistently", () => {
+    const clip = makeClip({ startInSequence: 0, endInSequence: 60, sourceInPoint: 0, sourceOutPoint: 60 });
+    const minSilence = 5;
+    const silences = [{ start: 10, end: 15 }]; // exactly 5s
+
+    const speech = computeSpeechSegments(0, 60, silences, minSilence);
+    const segments = computeRebuildSegments(clip, silences, minSilence);
+    const removed = totalSilenceRemoved(clip, silences, minSilence);
+
+    expect(speech).toHaveLength(2);
+    expect(speech[0]).toMatchObject({ seqStart: 0, seqEnd: 10 });
+    expect(speech[1]).toMatchObject({ seqStart: 15, seqEnd: 60 });
+    expect(segments).toHaveLength(2);
+    expect(segments[0]).toMatchObject({ seqStart: 0, seqEnd: 10 });
+    expect(segments[1]).toMatchObject({ seqStart: 10, seqEnd: 55 });
+    expect(removed).toBeCloseTo(5, 5);
+  });
+});
+
+describe("Phase 1 — verifyRebuildResult multi-segment & multi-track verification", () => {
+  const mockPpro = { Constants: { TrackItemType: { CLIP: 1 } } };
+
+  function makeMockTrackItem(clipId: string, start: number, end: number) {
+    return {
+      getProjectItem: async () => ({ getId: async () => clipId }),
+      getStartTime: async () => ({ seconds: start }),
+      getEndTime: async () => ({ seconds: end }),
+    };
+  }
+
+  function makeMockSequence(
+    videoTracks: Record<number, ReturnType<typeof makeMockTrackItem>[]>,
+    audioTracks: Record<number, ReturnType<typeof makeMockTrackItem>[]> = {}
+  ) {
+    return {
+      getVideoTrack: async (idx: number) =>
+        videoTracks[idx] ? { getTrackItems: () => videoTracks[idx] } : null,
+      getAudioTrack: async (idx: number) =>
+        audioTracks[idx] ? { getTrackItems: () => audioTracks[idx] } : null,
+    };
+  }
+
+  function makePlan(overrides: Partial<RebuildPlan> = {}): RebuildPlan {
+    return {
+      sequenceId: "seq-1",
+      primaryItem: {
+        item: {},
+        clipId: "clip-1",
+        trackType: "video",
+        trackIndex: 0,
+        startInSequence: 0,
+        endInSequence: 60,
+        sourceInPoint: 0,
+        sourceOutPoint: 60,
+      },
+      linkedItems: [],
+      linkConfidence: "ambiguous",
+      rebuildSegments: [
+        { seqStart: 0, seqEnd: 15, sourceStart: 0, sourceEnd: 15 },
+        { seqStart: 15, seqEnd: 30, sourceStart: 20, sourceEnd: 35 },
+        { seqStart: 30, seqEnd: 50, sourceStart: 40, sourceEnd: 60 },
+      ],
+      rebuildTargets: [
+        { clipId: "clip-1", trackType: "video", trackIndex: 0, segmentIndex: 0, expectedStart: 0, expectedEnd: 15, sourceStart: 0, sourceEnd: 15 },
+        { clipId: "clip-1", trackType: "video", trackIndex: 0, segmentIndex: 1, expectedStart: 15, expectedEnd: 30, sourceStart: 20, sourceEnd: 35 },
+        { clipId: "clip-1", trackType: "video", trackIndex: 0, segmentIndex: 2, expectedStart: 30, expectedEnd: 50, sourceStart: 40, sourceEnd: 60 },
+      ],
+      totalRemovedSeconds: 10,
+      noChangeNeeded: false,
+      removesAll: false,
+      originalDuration: 60,
+      newDuration: 50,
+      frameRate: 25,
+      ticksPerFrame: 10160640000,
+      timecodeInfo: { frameRate: 25, ticksPerFrame: 10160640000 },
+      createdAt: Date.now(),
+      ...overrides,
+    };
+  }
+
+  it("verifies three successfully inserted segments", async () => {
+    const seq = makeMockSequence({
+      0: [
+        makeMockTrackItem("clip-1", 0, 15),
+        makeMockTrackItem("clip-1", 15, 30),
+        makeMockTrackItem("clip-1", 30, 50),
+      ],
+    });
+    const res = await verifyRebuildResult(seq, mockPpro, makePlan());
+    expect(res.verified).toBe(true);
+    expect(res.matchedCount).toBe(3);
+    expect(res.expectedCount).toBe(3);
+    expect(res.missingCount).toBe(0);
+    expect(res.duplicateCount).toBe(0);
+    expect(res.unexpectedCount).toBe(0);
+  });
+
+  it("fails verification when one segment is missing", async () => {
+    const seq = makeMockSequence({
+      0: [
+        makeMockTrackItem("clip-1", 0, 15),
+        makeMockTrackItem("clip-1", 15, 30),
+      ],
+    });
+    const res = await verifyRebuildResult(seq, mockPpro, makePlan());
+    expect(res.verified).toBe(false);
+    expect(res.matchedCount).toBe(2);
+    expect(res.missingCount).toBe(1);
+    expect(res.detail).toContain("Missing segment #2");
+  });
+
+  it("fails verification when one segment has an incorrect start time", async () => {
+    const seq = makeMockSequence({
+      0: [
+        makeMockTrackItem("clip-1", 0, 15),
+        makeMockTrackItem("clip-1", 15.5, 30),
+        makeMockTrackItem("clip-1", 30, 50),
+      ],
+    });
+    const res = await verifyRebuildResult(seq, mockPpro, makePlan());
+    expect(res.verified).toBe(false);
+    expect(res.missingCount).toBe(1);
+    expect(res.unexpectedCount).toBe(1);
+    expect(res.detail).toContain("Missing segment #1");
+  });
+
+  it("fails verification when one segment has an incorrect end time", async () => {
+    const seq = makeMockSequence({
+      0: [
+        makeMockTrackItem("clip-1", 0, 15),
+        makeMockTrackItem("clip-1", 15, 30),
+        makeMockTrackItem("clip-1", 30, 52),
+      ],
+    });
+    const res = await verifyRebuildResult(seq, mockPpro, makePlan());
+    expect(res.verified).toBe(false);
+    expect(res.missingCount).toBe(1);
+    expect(res.unexpectedCount).toBe(1);
+    expect(res.detail).toContain("Missing segment #2");
+  });
+
+  it("fails verification when a segment is duplicated", async () => {
+    const seq = makeMockSequence({
+      0: [
+        makeMockTrackItem("clip-1", 0, 15),
+        makeMockTrackItem("clip-1", 0, 15),
+        makeMockTrackItem("clip-1", 15, 30),
+        makeMockTrackItem("clip-1", 30, 50),
+      ],
+    });
+    const res = await verifyRebuildResult(seq, mockPpro, makePlan());
+    expect(res.verified).toBe(false);
+    expect(res.duplicateCount).toBe(1);
+    expect(res.detail).toContain("Duplicate segment #0");
+  });
+
+  it("verifies multiple target tracks independently (video + linked audio)", async () => {
+    const plan = makePlan({
+      linkedItems: [
+        {
+          item: {},
+          clipId: "clip-1",
+          trackType: "audio",
+          trackIndex: 0,
+          startInSequence: 0,
+          endInSequence: 60,
+          sourceInPoint: 0,
+          sourceOutPoint: 60,
+        },
+      ],
+      linkConfidence: "verified",
+      rebuildTargets: [
+        { clipId: "clip-1", trackType: "video", trackIndex: 0, segmentIndex: 0, expectedStart: 0, expectedEnd: 15, sourceStart: 0, sourceEnd: 15 },
+        { clipId: "clip-1", trackType: "video", trackIndex: 0, segmentIndex: 1, expectedStart: 15, expectedEnd: 30, sourceStart: 20, sourceEnd: 35 },
+        { clipId: "clip-1", trackType: "video", trackIndex: 0, segmentIndex: 2, expectedStart: 30, expectedEnd: 50, sourceStart: 40, sourceEnd: 60 },
+        { clipId: "clip-1", trackType: "audio", trackIndex: 0, segmentIndex: 0, expectedStart: 0, expectedEnd: 15, sourceStart: 0, sourceEnd: 15 },
+        { clipId: "clip-1", trackType: "audio", trackIndex: 0, segmentIndex: 1, expectedStart: 15, expectedEnd: 30, sourceStart: 20, sourceEnd: 35 },
+        { clipId: "clip-1", trackType: "audio", trackIndex: 0, segmentIndex: 2, expectedStart: 30, expectedEnd: 50, sourceStart: 40, sourceEnd: 60 },
+      ],
+    });
+
+    const seqOk = makeMockSequence(
+      {
+        0: [
+          makeMockTrackItem("clip-1", 0, 15),
+          makeMockTrackItem("clip-1", 15, 30),
+          makeMockTrackItem("clip-1", 30, 50),
+        ],
+      },
+      {
+        0: [
+          makeMockTrackItem("clip-1", 0, 15),
+          makeMockTrackItem("clip-1", 15, 30),
+          makeMockTrackItem("clip-1", 30, 50),
+        ],
+      }
+    );
+    const okRes = await verifyRebuildResult(seqOk, mockPpro, plan);
+    expect(okRes.verified).toBe(true);
+    expect(okRes.matchedCount).toBe(6);
+
+    // Partial success (video ok, audio missing one segment) MUST fail
+    const seqPartial = makeMockSequence(
+      {
+        0: [
+          makeMockTrackItem("clip-1", 0, 15),
+          makeMockTrackItem("clip-1", 15, 30),
+          makeMockTrackItem("clip-1", 30, 50),
+        ],
+      },
+      {
+        0: [
+          makeMockTrackItem("clip-1", 0, 15),
+          makeMockTrackItem("clip-1", 15, 30),
+        ],
+      }
+    );
+    const partialRes = await verifyRebuildResult(seqPartial, mockPpro, plan);
+    expect(partialRes.verified).toBe(false);
+    expect(partialRes.matchedCount).toBe(5);
+    expect(partialRes.missingCount).toBe(1);
+  });
+
+  it("handles entire-clip removal (verified when absent, fails if clip still present)", async () => {
+    const removalPlan = makePlan({
+      rebuildSegments: [],
+      rebuildTargets: [],
+      totalRemovedSeconds: 60,
+      removesAll: true,
+      newDuration: 0,
+    });
+
+    const emptySeq = makeMockSequence({ 0: [] });
+    const removedRes = await verifyRebuildResult(emptySeq, mockPpro, removalPlan);
+    expect(removedRes.verified).toBe(true);
+
+    const leftoverSeq = makeMockSequence({ 0: [makeMockTrackItem("clip-1", 0, 60)] });
+    const failedRes = await verifyRebuildResult(leftoverSeq, mockPpro, removalPlan);
+    expect(failedRes.verified).toBe(false);
+    expect(failedRes.unexpectedCount).toBe(1);
   });
 });

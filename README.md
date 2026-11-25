@@ -30,7 +30,7 @@
 
 ### Security & Privacy
 
-- **100% local** — audio, transcripts, and cuts never leave your machine.
+- **Loopback-only local processing** — audio, transcripts, and cuts stay on your machine (`127.0.0.1:8765`) with default-deny path authorization.
 - **Pairing tokens:** the engine generates a cryptographically-secure token (persisted in `%LOCALAPPDATA%\YeneCut\engine-credentials.json`); it never logs it and never uses development credentials as defaults.
 
 ---
@@ -86,8 +86,9 @@ Starts the local FastAPI engine on `http://127.0.0.1:8765`, waits for the health
 ### 4. Open in Premiere Pro
 
 1. Open Adobe Premiere Pro (25.6+).
-2. Go to **Window → Extensions → YeneCut AI**.
-3. The panel shows your Adobe version, plugin version, and AI engine status.
+2. In Adobe UXP Developer Tool (UDT), click **Add Plugin...**, choose `apps\premiere-plugin\dist\manifest.json`, and click **Load**.
+3. In Premiere Pro, go to **Window → UXP Plugins → YeneCut AI** (or **Window → UXP Plugins (Beta) → YeneCut AI**).
+4. The panel shows your Adobe version, plugin version, and AI engine status.
 
 ### 5. Daily usage
 
@@ -108,7 +109,7 @@ Key steps for silence removal:
 2. **Silence** tab → **Analyze Audio**.
 3. Review **Edit Plan** (the exact speech segments that will remain).
 4. **Preview as Markers** (non-destructive) or **Confirm Apply Cuts**.
-5. Verify: the timeline is rebuilt with silence collapsed out; everything undoes with Ctrl+Z.
+5. Verify: every rebuilt segment is checked on the timeline and mutations are grouped in a single `executeTransaction` for one-step `Ctrl+Z` undo (live-host undo pending LIV-06 verification).
 
 ---
 
@@ -121,16 +122,21 @@ YeneCut AI requires **Adobe Premiere Pro 25.6+** (the manifest `minVersion`). Th
 ## Tests
 
 ```powershell
-.\scripts\windows\run-tests.ps1   # Python (pytest, 95 tests) + Plugin (vitest, 107 tests) = 202 automated tests
+.\scripts\windows\run-tests.ps1   # Python (pytest) + Plugin (vitest)
 ```
 
-Test strategy (3 levels): automated plugin/Python tests (202 passed), mocked Premiere integration tests, and the manual real-host matrix in **`docs/testing/PREMIERE_PRO_VALIDATION_PLAN.md`** (all 14 LIV validation tests: LIV-01…LIV-14, currently NOT TESTED on live hosts).
+Test strategy (3 distinct levels):
+1. **Automated unit tests** (`vitest` + `pytest`): timebase math, short-silence accounting, multi-segment verification, canonical caption pipelines, and Windows filesystem security.
+2. **Mocked host integration tests** (`vitest` with `PremiereTimelineHostAdapter`): exercises `applySilenceCuts()` transaction orchestration and `project.lockedAccess()` action creation against a simulated Premiere host.
+3. **Live-host tests (NOT TESTED on real Premiere Pro):** manual matrix **`docs/testing/PREMIERE_PRO_VALIDATION_PLAN.md`** (`LIV-01`…`LIV-19`). See **`docs/testing/TESTING.md`** for the latest observed test counts.
 
 ---
 
-## Installation (Normal Users)
+## Installation & Development Testing
 
-See **[INSTALLATION.md](INSTALLATION.md)** — includes the packaged `.ccx` install flow.
+See **[INSTALLATION.md](INSTALLATION.md)**.
+- **Recommended testing method:** Use **Adobe UXP Developer Tool (UDT)** first (pointing to `apps\premiere-plugin\dist\manifest.json`). UDT is the reliable environment for development, live inspection, and completing the manual Level-3 host validation tests (`docs/testing/PREMIERE_PRO_VALIDATION_PLAN.md`).
+- **Production packaging:** Once live-host validation passes, the `.ccx` installer package can be validated separately via Creative Cloud Desktop or UPIA.
 
 ---
 
@@ -144,10 +150,10 @@ See **[INSTALLATION.md](INSTALLATION.md)** — includes the packaged `.ccx` inst
 | [PREMIERE_COMPATIBILITY.md](docs/compatibility/PREMIERE_COMPATIBILITY.md) | Version support matrix + API evidence |
 | [TROUBLESHOOTING.md](TROUBLESHOOTING.md) | Common errors and solutions |
 | [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) | Pre-release verification checklist |
-| [PREMIERE_PRO_VALIDATION_PLAN.md](docs/testing/PREMIERE_PRO_VALIDATION_PLAN.md) | Manual Level-3 real-host test matrix (LIV-01…LIV-14) |
+| [PREMIERE_PRO_VALIDATION_PLAN.md](docs/testing/PREMIERE_PRO_VALIDATION_PLAN.md) | Manual Level-3 real-host test matrix (LIV-01…LIV-19) |
 
 ---
 
 ## License
 
-YeneCut AI is licensed under the MIT License. Included fonts (Noto Sans doctopus, Abyssinica SIL) are licensed under the SIL Open Font License (OFL 1.1).
+YeneCut AI is licensed under the MIT License. Included fonts (Noto Sans Ethiopic, Abyssinica SIL) are licensed under the SIL Open Font License (OFL 1.1).

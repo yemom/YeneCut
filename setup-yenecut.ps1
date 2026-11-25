@@ -167,8 +167,9 @@ Write-Host "      Warnings: $warnings | Failures: $failures" -ForegroundColor Gr
 if ($failures -eq 0) {
     Write-Host "`nSetup complete! Next steps:" -ForegroundColor Green
     Write-Host "  1. Run .\start-yenecut.ps1 to start the AI engine." -ForegroundColor Gray
-    Write-Host "  2. Open Adobe Premiere Pro (25.6+), then Window > Extensions > YeneCut AI." -ForegroundColor Gray
-    Write-Host "  3. Paste the engine token from: $credFile" -ForegroundColor Gray
+    Write-Host "  2. In UDT (UXP Developer Tool): Add Plugin -> select apps\premiere-plugin\dist\manifest.json -> click Load." -ForegroundColor Gray
+    Write-Host "  3. In Premiere Pro (25.6+): Window > UXP Plugins > YeneCut AI." -ForegroundColor Gray
+    Write-Host "  4. Paste the engine token from: $credFile" -ForegroundColor Gray
     exit 0
 } else {
     Write-Host "`nSetup completed with $failures failure(s). See FAIL lines above." -ForegroundColor Red

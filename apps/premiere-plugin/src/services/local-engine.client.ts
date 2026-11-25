@@ -154,7 +154,22 @@ export async function cancelJob(jobId: string): Promise<{ status: string }> {
   return request<{ status: string }>(`/api/v1/jobs/${jobId}/cancel`, { method: "POST" });
 }
 
+export async function authorizeMediaPath(sourcePath: string): Promise<{ authorized: boolean; path: string }> {
+  return request("/api/v1/security/authorize-media", {
+    method: "POST",
+    body: JSON.stringify({ path: sourcePath }),
+  });
+}
+
+export async function authorizeOutputDirectory(directory: string): Promise<{ authorized: boolean; directory: string }> {
+  return request("/api/v1/security/authorize-output", {
+    method: "POST",
+    body: JSON.stringify({ directory }),
+  });
+}
+
 export async function analyzeAudio(sourcePath: string): Promise<{ status: string; duration: number; sample_rate: number }> {
+  await authorizeMediaPath(sourcePath);
   return request("/api/v1/audio/analyze", {
     method: "POST",
     body: JSON.stringify({ source_path: sourcePath }),
@@ -172,6 +187,7 @@ export async function detectSilence(
   estimated_removable_duration: number;
   job_id?: string;
 }> {
+  await authorizeMediaPath(sourcePath);
   return request(`/api/v1/silence/detect?sync=${sync}`, {
     method: "POST",
     body: JSON.stringify({ source_path: sourcePath, settings }),
@@ -185,6 +201,7 @@ export async function createTranscriptionJob(payload: {
   word_timestamps: boolean;
   sync?: boolean;
 }): Promise<{ status: string; job_id: string; language: string; segments: TranscriptSegment[] }> {
+  await authorizeMediaPath(payload.source_path);
   const sync = payload.sync ?? true;
   return request(`/api/v1/transcription/jobs?sync=${sync}`, {
     method: "POST",

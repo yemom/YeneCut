@@ -16,30 +16,35 @@ Use this checklist before cutting a release (beta or production). All items are 
 
 ## 2. Real Host Verification (Manual — Level 3)
 
-Follow `docs/testing/PREMIERE_PRO_VALIDATION_PLAN.md` (all 14 LIV validation tests: LIV-01 … LIV-14) on **real Adobe Premiere Pro** installations and record results in the test matrix:
+Follow `docs/testing/PREMIERE_PRO_VALIDATION_PLAN.md` (all 19 LIV validation tests: LIV-01 … LIV-19) on **real Adobe Premiere Pro** installations and record results in the test matrix:
 
 | Test ID | Area | Result | Exact Host Versions | Date | Notes |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| LIV-01 | Plugin loading | | | | |
-| LIV-02 | Clip resolution | | | | |
-| LIV-03 | Silence markers | | | | |
-| LIV-04 | Marker cleanup | | | | |
-| LIV-05 | Clip-level isolation | | | | |
-| LIV-06 | Atomic undo | | | | |
-| LIV-07 | Frame accuracy | | | | |
-| LIV-08 | Amharic captions | | | | |
-| LIV-09 | Font rendering | | | | |
-| LIV-10 | Error recovery | | | | |
-| LIV-11 | Compatibility panel | | | | |
-| LIV-12 | Duplicate-instance guard | | | | |
-| LIV-13 | Speed-ramp guard | | | | |
-| LIV-14 | Verify rebuild duration | | | | |
+| LIV-01 | Plugin loading (`Window → UXP Plugins → YeneCut AI`) | NOT TESTED | | | |
+| LIV-02 | Clip resolution | NOT TESTED | | | |
+| LIV-03 | Silence markers | NOT TESTED | | | |
+| LIV-04 | Marker cleanup | NOT TESTED | | | |
+| LIV-05 | Clip-level isolation | NOT TESTED | | | |
+| LIV-06 | Single-step undo (`executeTransaction`) | NOT TESTED | | | |
+| LIV-07 | Frame accuracy | NOT TESTED | | | |
+| LIV-08 | Amharic captions | NOT TESTED | | | |
+| LIV-09 | Font rendering | NOT TESTED | | | |
+| LIV-10 | Error recovery | NOT TESTED | | | |
+| LIV-11 | Compatibility panel | NOT TESTED | | | |
+| LIV-12 | Duplicate-instance guard | NOT TESTED | | | |
+| LIV-13 | Speed-ramp guard | NOT TESTED | | | |
+| LIV-14 | Verify rebuild segments & duration | NOT TESTED | | | |
+| LIV-15 | Real-audio VAD evaluation | NOT TESTED | | | |
+| LIV-16 | Caption consistency (SRT/VTT/Premiere JSON) | NOT TESTED | | | |
+| LIV-17 | Windows filesystem security | NOT TESTED | | | |
+| LIV-18 | Engine health & token auth | NOT TESTED | | | |
+| LIV-19 | Minimum-version detection (25.6+) | NOT TESTED | | | |
 
-Every test must be marked **PASS**, **PARTIAL**, or **NOT TESTED** — never PASS without a real host result.
+Every test must be marked **PASS**, **PARTIAL**, **FAIL**, or **NOT TESTED** — never PASS without a real host result.
 
 ## 3. Documentation Verification
 
-- [ ] `README.md` — accurate quick start, install, usage, 202 automated tests, Node 20.19+/22.12+.
+- [ ] `README.md` — accurate quick start, install, usage, Node 20.19+/22.12+, `Window → UXP Plugins`, `apps\premiere-plugin\dist\manifest.json`.
 - [ ] `INSTALLATION.md` — accurate commands, paths, flows, Node 20.19+/22.12+.
 - [ ] `USER_GUIDE.md` — matches the actual plugin UI (Home/Silence/Captions/Fonts/Presets/Settings/Help/About).
 - [ ] `DEVELOPMENT.md` — matches actual scripts, root `npm run build`, and test commands.

@@ -72,8 +72,10 @@ export interface SilenceCutResult {
   message: string;
   cutsApplied: number;
   noOp: boolean;
-  /** Present when an edit was applied: what actually happened on the timeline. */
+    /** Present when an edit was applied: what actually happened on the timeline. */
   verified?: boolean;
+  /** Detailed verification breakdown for UI/diagnostics. */
+  verification?: RebuildVerificationResult;
   /** Rebuild details (Present when timeline edits were applied). */
   rebuild?: {
     silenceRemovedSeconds: number;
@@ -137,20 +139,37 @@ export interface RebuildSegment {
   sourceEnd: number;
 }
 
+export interface RebuildTarget {
+  clipId: string;
+  trackType: "video" | "audio";
+  trackIndex: number;
+  segmentIndex: number;
+  expectedStart: number;
+  expectedEnd: number;
+  sourceStart: number;
+  sourceEnd: number;
+}
+
+export interface RebuildVerificationResult {
+  verified: boolean;
+  expectedCount: number;
+  matchedCount: number;
+  missingCount: number;
+  duplicateCount: number;
+  unexpectedCount: number;
+  found: { clipId: string; trackType: string; trackIndex: number; start: number; end: number }[];
+  errors: string[];
+  detail: string;
+}
+
 export interface RebuildPlan {
   sequenceId: string;
   primaryItem: LinkedTrackItem;
   linkedItems: LinkedTrackItem[];
   linkConfidence: LinkConfidence;
   rebuildSegments: RebuildSegment[];
-  /** Expected timeline result per target item (primary + verified linked). */
-  rebuildTargets: {
-    clipId: string;
-    trackType: "video" | "audio";
-    trackIndex: number;
-    expectedStart: number;
-    expectedEnd: number;
-  }[];
+  /** Expected timeline result per segment per target item (primary + verified linked). */
+  rebuildTargets: RebuildTarget[];
   totalRemovedSeconds: number;
   /** True when detected silence resolves to no timeline change (nothing to do). */
   noChangeNeeded: boolean;
@@ -178,6 +197,38 @@ export interface RebuildPlan {
  *
  * Pure function: no Premiere API access.
  */
+function isCuttableSilence(
+  region: { start: number; end: number },
+  minSilenceDuration: number
+): boolean {
+  if (minSilenceDuration <= 0) return true;
+  return region.end - region.start >= minSilenceDuration - 0.0001;
+}
+
+function getCuttableSilenceRegions(
+  clipStart: number,
+  clipEnd: number,
+  silenceRegions: { start: number; end: number }[],
+  minSilenceDuration: number = 0
+): { start: number; end: number }[] {
+  const EPS = 0.0001;
+  const clamped = silenceRegions
+    .map((r) => ({ start: Math.max(r.start, clipStart), end: Math.min(r.end, clipEnd) }))
+    .filter((r) => r.end > r.start + EPS && isCuttableSilence(r, minSilenceDuration))
+    .sort((a, b) => a.start - b.start);
+
+  const merged: { start: number; end: number }[] = [];
+  for (const r of clamped) {
+    const prev = merged[merged.length - 1];
+    if (prev && r.start <= prev.end + EPS) {
+      prev.end = Math.max(prev.end, r.end);
+    } else {
+      merged.push({ start: r.start, end: r.end });
+    }
+  }
+  return merged;
+}
+
 export function computeRebuildSegments(
   clip: Pick<ClipInfo, "startInSequence" | "endInSequence" | "sourceInPoint">,
   silenceRegions: { start: number; end: number }[],
@@ -193,6 +244,8 @@ export function computeRebuildSegments(
     .filter((r) => r.end > r.start + EPS)
     .sort((a, b) => a.start - b.start);
 
+  const cuttable = getCuttableSilenceRegions(clipStart, clipEnd, silenceRegions, minSilenceDuration);
+
   const speech = computeSpeechSegments(clipStart, clipEnd, clipped, minSilenceDuration);
   if (speech.length === 0) return [];
 
@@ -200,9 +253,9 @@ export function computeRebuildSegments(
   let regionIndex = 0;
   let removedSoFar = 0;
   for (const seg of speech) {
-    // Collapse out every silence region that ends at or before this segment starts.
-    while (regionIndex < clipped.length && clipped[regionIndex].end <= seg.seqStart + EPS) {
-      removedSoFar += clipped[regionIndex].end - clipped[regionIndex].start;
+    // Collapse out ONLY genuinely cuttable silence regions that end at or before this segment starts.
+    while (regionIndex < cuttable.length && cuttable[regionIndex].end <= seg.seqStart + EPS) {
+      removedSoFar += cuttable[regionIndex].end - cuttable[regionIndex].start;
       regionIndex++;
     }
     segments.push({
@@ -215,13 +268,18 @@ export function computeRebuildSegments(
   return segments.filter((s) => s.seqEnd - s.seqStart > EPS);
 }
 
-/** Total duration of all detected silence regions within the clip span. */
-export function totalSilenceRemoved(clip: Pick<ClipInfo, "startInSequence" | "endInSequence">, silenceRegions: { start: number; end: number }[]): number {
-  const EPS = 0.0001;
-  return silenceRegions
-    .map((r) => ({ start: Math.max(r.start, clip.startInSequence), end: Math.min(r.end, clip.endInSequence) }))
-    .filter((r) => r.end > r.start + EPS)
-    .reduce((sum, r) => sum + (r.end - r.start), 0);
+/** Total duration of all genuinely cuttable silence regions within the clip span. */
+export function totalSilenceRemoved(
+  clip: Pick<ClipInfo, "startInSequence" | "endInSequence">,
+  silenceRegions: { start: number; end: number }[],
+  minSilenceDuration: number = 0
+): number {
+  return getCuttableSilenceRegions(
+    clip.startInSequence,
+    clip.endInSequence,
+    silenceRegions,
+    minSilenceDuration
+  ).reduce((sum, r) => sum + (r.end - r.start), 0);
 }
 
 /**
@@ -255,10 +313,9 @@ export function computeSpeechSegments(
     // If the region is shorter than the minimum silence duration, treat it as
     // speech: the tail of the current segment is held past the region end
     // instead of being reported as ending at the region start.
-    const cutBoundary =
-      minSilenceDuration > 0 && region.end - region.start < minSilenceDuration
-        ? region.end
-        : region.start;
+    const cutBoundary = isCuttableSilence(region, minSilenceDuration)
+      ? region.start
+      : region.end;
     if (cutBoundary > cursor + EPS) {
       segments.push({ seqStart: cursor, seqEnd: cutBoundary, sourceStart: 0, sourceEnd: 0 });
     }
@@ -296,7 +353,7 @@ export async function buildRebuildPlan(
   const targetItems = [primaryItem, ...linked];
 
   const rebuildSegments = computeRebuildSegments(primaryItem, silenceRegionsInSequence, minSilenceDuration);
-  const removed = totalSilenceRemoved(primaryItem, silenceRegionsInSequence);
+  const removed = totalSilenceRemoved(primaryItem, silenceRegionsInSequence, minSilenceDuration);
   const originalDuration = primaryItem.endInSequence - primaryItem.startInSequence;
   const removesAll = rebuildSegments.length === 0;
   const noChangeNeeded = removed < 0.0001;
@@ -321,15 +378,20 @@ export async function buildRebuildPlan(
     linkedItems: linked,
     linkConfidence: confidence,
     rebuildSegments,
-    rebuildTargets: targetItems.map((t) => ({
-      clipId: t.clipId,
-      trackType: t.trackType,
-      trackIndex: t.trackIndex,
-      expectedStart: rebuildSegments.length > 0 ? rebuildSegments[0].seqStart : t.startInSequence,
-      expectedEnd: rebuildSegments.length > 0
-        ? rebuildSegments[rebuildSegments.length - 1].seqEnd
-        : t.endInSequence,
-    })),
+    rebuildTargets: removesAll
+      ? []
+      : targetItems.flatMap((t) =>
+          rebuildSegments.map((seg, segmentIndex) => ({
+            clipId: t.clipId,
+            trackType: t.trackType,
+            trackIndex: t.trackIndex,
+            segmentIndex,
+            expectedStart: seg.seqStart,
+            expectedEnd: seg.seqEnd,
+            sourceStart: seg.sourceStart,
+            sourceEnd: seg.sourceEnd,
+          }))
+        ),
     totalRemovedSeconds: removed,
     noChangeNeeded,
     removesAll,
@@ -723,48 +785,206 @@ async function collectRebuildWorkItems(
 
 /**
  * Verifies the timeline after execution: re-reads the target tracks and
- * confirms that reinserted speech segments are present at their expected
- * positions. Returns the verified items with actual timeline values.
+ * independently confirms that every expected speech segment exists exactly once
+ * at its expected position, with no missing, duplicated, or unexpectedly
+ * positioned segments (or, for full removal, that the target clip is absent).
  */
-async function verifyRebuildResult(
+export async function verifyRebuildResult(
   sequence: any,
   ppro: any,
   plan: RebuildPlan,
-  workItems: RebuildWorkItem[]
-): Promise<{ verified: boolean; found: { clipId: string; trackType: string; trackIndex: number; start: number; end: number }[]; detail: string }> {
+  workItems?: RebuildWorkItem[]
+): Promise<RebuildVerificationResult> {
+  void workItems;
+  const TOLERANCE = 0.05;
   const found: { clipId: string; trackType: string; trackIndex: number; start: number; end: number }[] = [];
   const errors: string[] = [];
 
-  for (const target of plan.rebuildTargets) {
-    const track = target.trackType === "video"
-      ? await sequence.getVideoTrack(target.trackIndex)
-      : await sequence.getAudioTrack(target.trackIndex);
-    if (!track) { errors.push(`Track ${target.trackType}[${target.trackIndex}] unreadable after edit`); continue; }
-
-    const items = track.getTrackItems(ppro.Constants.TrackItemType.CLIP, false);
-    let foundOne = false;
-    for (const item of items) {
-      const cid = await getClipId(item);
-      if (cid !== target.clipId) continue;
-      const st = await item.getStartTime();
-      const et = await item.getEndTime();
-      const matches =
-        Math.abs(st.seconds - target.expectedStart) < 0.05 &&
-        Math.abs(et.seconds - target.expectedEnd) < 0.05;
-      if (matches) {
-        foundOne = true;
-        found.push({ clipId: target.clipId, trackType: target.trackType, trackIndex: target.trackIndex, start: st.seconds, end: et.seconds });
-        break;
+  if (plan.removesAll) {
+    const targetItems = [plan.primaryItem, ...plan.linkedItems];
+    for (const target of targetItems) {
+      const track = target.trackType === "video"
+        ? await sequence.getVideoTrack(target.trackIndex)
+        : await sequence.getAudioTrack(target.trackIndex);
+      if (!track) {
+        errors.push(`Track ${target.trackType}[${target.trackIndex}] unreadable after edit`);
+        continue;
+      }
+      const items = track.getTrackItems(ppro.Constants.TrackItemType.CLIP, false);
+      for (const item of items) {
+        const cid = await getClipId(item);
+        if (cid !== target.clipId) continue;
+        const st = await item.getStartTime();
+        const et = await item.getEndTime();
+        if (st.seconds < target.endInSequence - TOLERANCE && et.seconds > target.startInSequence + TOLERANCE) {
+          errors.push(
+            `Clip ${target.clipId} still present at ${st.seconds.toFixed(2)}–${et.seconds.toFixed(2)}s on ${target.trackType}[${target.trackIndex}] after full removal`
+          );
+        }
       }
     }
-    if (!foundOne) errors.push(`No rebuilt clip found for ${target.clipId} at expected ${target.expectedStart.toFixed(2)}–${target.expectedEnd.toFixed(2)}s on ${target.trackType}[${target.trackIndex}]`);
+    return {
+      verified: errors.length === 0,
+      expectedCount: 0,
+      matchedCount: 0,
+      missingCount: 0,
+      duplicateCount: 0,
+      unexpectedCount: errors.length,
+      found,
+      errors,
+      detail: errors.join("; "),
+    };
   }
 
-  void workItems;
-  return { verified: errors.length === 0 && found.length > 0, found, detail: errors.join("; ") };
+  if (plan.rebuildTargets.length === 0) {
+    const msg = "No rebuild targets in plan";
+    return {
+      verified: false,
+      expectedCount: 0,
+      matchedCount: 0,
+      missingCount: 0,
+      duplicateCount: 0,
+      unexpectedCount: 0,
+      found,
+      errors: [msg],
+      detail: msg,
+    };
+  }
+
+  let matchedCount = 0;
+  let missingCount = 0;
+  let duplicateCount = 0;
+  let unexpectedCount = 0;
+
+  // Group targets by track so each track is read once.
+  const targetsByTrack = new Map<string, { trackType: "video" | "audio"; trackIndex: number; targets: RebuildTarget[] }>();
+  for (const target of plan.rebuildTargets) {
+    const key = `${target.trackType}:${target.trackIndex}`;
+    let group = targetsByTrack.get(key);
+    if (!group) {
+      group = { trackType: target.trackType, trackIndex: target.trackIndex, targets: [] };
+      targetsByTrack.set(key, group);
+    }
+    group.targets.push(target);
+  }
+
+  const targetItems = [plan.primaryItem, ...plan.linkedItems];
+
+  for (const group of targetsByTrack.values()) {
+    const track = group.trackType === "video"
+      ? await sequence.getVideoTrack(group.trackIndex)
+      : await sequence.getAudioTrack(group.trackIndex);
+    if (!track) {
+      missingCount += group.targets.length;
+      errors.push(`Track ${group.trackType}[${group.trackIndex}] unreadable after edit`);
+      continue;
+    }
+
+    const rawItems = track.getTrackItems(ppro.Constants.TrackItemType.CLIP, false);
+    const trackItems: { clipId: string; start: number; end: number }[] = [];
+    for (const item of rawItems) {
+      const cid = await getClipId(item);
+      const st = await item.getStartTime();
+      const et = await item.getEndTime();
+      trackItems.push({ clipId: cid ?? "", start: st.seconds, end: et.seconds });
+    }
+
+    const matchedIndices = new Set<number>();
+
+    for (const target of group.targets) {
+      const matchingIndices: number[] = [];
+      for (let i = 0; i < trackItems.length; i++) {
+        const item = trackItems[i];
+        if (item.clipId !== target.clipId) continue;
+        if (
+          Math.abs(item.start - target.expectedStart) < TOLERANCE &&
+          Math.abs(item.end - target.expectedEnd) < TOLERANCE
+        ) {
+          matchingIndices.push(i);
+        }
+      }
+
+      if (matchingIndices.length === 0) {
+        missingCount++;
+        errors.push(
+          `Missing segment #${target.segmentIndex} for ${target.clipId} at expected ${target.expectedStart.toFixed(2)}–${target.expectedEnd.toFixed(2)}s on ${target.trackType}[${target.trackIndex}]`
+        );
+      } else if (matchingIndices.length === 1) {
+        const idx = matchingIndices[0];
+        matchedIndices.add(idx);
+        matchedCount++;
+        found.push({
+          clipId: target.clipId,
+          trackType: target.trackType,
+          trackIndex: target.trackIndex,
+          start: trackItems[idx].start,
+          end: trackItems[idx].end,
+        });
+      } else {
+        for (const idx of matchingIndices) matchedIndices.add(idx);
+        duplicateCount += matchingIndices.length - 1;
+        errors.push(
+          `Duplicate segment #${target.segmentIndex} for ${target.clipId} at ${target.expectedStart.toFixed(2)}–${target.expectedEnd.toFixed(2)}s on ${target.trackType}[${target.trackIndex}] (found ${matchingIndices.length} copies)`
+        );
+      }
+    }
+
+    // Detect any unmatched items belonging to target clipIds within the original/rebuilt span.
+    const groupClipIds = new Set(group.targets.map((t) => t.clipId));
+    const origItemsOnTrack = targetItems.filter(
+      (t) => t.trackType === group.trackType && t.trackIndex === group.trackIndex
+    );
+    const spanStarts = [
+      ...group.targets.map((t) => t.expectedStart),
+      ...origItemsOnTrack.map((t) => t.startInSequence),
+    ];
+    const spanEnds = [
+      ...group.targets.map((t) => t.expectedEnd),
+      ...origItemsOnTrack.map((t) => t.endInSequence),
+    ];
+    const spanMin = Math.min(...spanStarts) - TOLERANCE;
+    const spanMax = Math.max(...spanEnds) + TOLERANCE;
+
+    for (let i = 0; i < trackItems.length; i++) {
+      if (matchedIndices.has(i)) continue;
+      const item = trackItems[i];
+      if (!groupClipIds.has(item.clipId)) continue;
+      if (item.start < spanMax && item.end > spanMin) {
+        unexpectedCount++;
+        errors.push(
+          `Unexpectedly positioned segment for ${item.clipId} at ${item.start.toFixed(2)}–${item.end.toFixed(2)}s on ${group.trackType}[${group.trackIndex}]`
+        );
+      }
+    }
+  }
+
+  const verified =
+    errors.length === 0 &&
+    matchedCount === plan.rebuildTargets.length &&
+    missingCount === 0 &&
+    duplicateCount === 0 &&
+    unexpectedCount === 0;
+
+  return {
+    verified,
+    expectedCount: plan.rebuildTargets.length,
+    matchedCount,
+    missingCount,
+    duplicateCount,
+    unexpectedCount,
+    found,
+    errors,
+    detail: errors.join("; "),
+  };
 }
 
 // ─── Main Export: applySilenceCuts ────────────────────────────────────────────
+
+export interface PremiereTimelineHostAdapter {
+  getPremiere: () => any | null;
+  getActiveProject: () => Promise<any | null>;
+  getActiveSequence: (project: any) => Promise<any | null>;
+}
 
 /**
  * Apply target-aware silence cuts to the timeline using the rebuild pipeline:
@@ -772,21 +992,22 @@ async function verifyRebuildResult(
  * contiguously at shifted positions, ProjectItem in/out points restored.
  *
  * All mutations run inside a single named executeTransaction so Ctrl+Z
- * reverses the entire edit in one step.
+ * reverses the entire edit in one step (subject to Premiere host undo behavior).
  */
 export async function applySilenceCuts(
   regions: CutRegion[],
   targetClip?: ClipInfo | null,
   frameRate: number = 25,
   minSilenceDuration: number = 0,
-  allowLinkedModification: boolean = false
+  allowLinkedModification: boolean = false,
+  hostAdapter?: PremiereTimelineHostAdapter
 ): Promise<SilenceCutResult> {
-  const ppro = getPremiere();
-  const project = await getActiveProject();
+  const ppro = hostAdapter ? hostAdapter.getPremiere() : getPremiere();
+  const project = hostAdapter ? await hostAdapter.getActiveProject() : await getActiveProject();
   if (!ppro || !project) {
     return { success: false, message: "Premiere project is not available.", cutsApplied: 0, noOp: false };
   }
-  const sequence = await getActiveSequence(project);
+  const sequence = hostAdapter ? await hostAdapter.getActiveSequence(project) : await getActiveSequence(project);
   if (!sequence) {
     return { success: false, message: "Active sequence is not available.", cutsApplied: 0, noOp: false };
   }
@@ -1023,14 +1244,12 @@ export async function applySilenceCuts(
     };
   }
 
-  // Step D: verify the timeline after execution. When the whole clip is
-  // removed there is nothing to find — absence is the expected outcome.
-  const verification = plan.removesAll
-    ? { verified: true, found: [], detail: "" }
-    : await verifyRebuildResult(sequence, ppro, plan, workItems);
+  // Step D: verify the timeline after execution (including full removal).
+  const verification = await verifyRebuildResult(sequence, ppro, plan, workItems);
   const result: SilenceCutResult = {
     success: true,
     verified: verification.verified,
+    verification,
     cutsApplied: plan.removesAll ? 0 : plan.rebuildSegments.length,
     noOp: false,
     message:
@@ -1040,8 +1259,10 @@ export async function applySilenceCuts(
         ? `Linked ${plan.linkedItems.length} audio/video partner(s) also rebuilt. `
         : "Linked partner not found or ambiguous — only primary clip modified. ") +
       (verification.verified
-        ? "Timeline verified after edit."
-        : `Timeline verification incomplete: ${verification.detail}. Use Ctrl+Z to undo.`),
+        ? plan.removesAll
+          ? "Timeline verified after full clip removal."
+          : `Timeline verified after edit (${verification.matchedCount}/${verification.expectedCount} segment(s) confirmed).`
+        : `Timeline verification incomplete (${verification.matchedCount}/${verification.expectedCount} matched): ${verification.detail}. Use Ctrl+Z to undo.`),
     rebuild: {
       silenceRemovedSeconds: plan.totalRemovedSeconds,
       speechSegments: plan.rebuildSegments,

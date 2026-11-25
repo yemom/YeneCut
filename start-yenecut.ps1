@@ -66,7 +66,8 @@ if ($alreadyRunning) {
     if (Test-Path "$pluginDir\dist\manifest.json") { Write-Host "      $pluginDir\dist" -ForegroundColor Green }
     else { Write-Host "      Plugin build missing: $pluginDir\dist (run setup-yenecut.ps1 or build-plugin)" -ForegroundColor Yellow }
     Write-Host "`nEngine is already running. Connect the plugin in Premiere Pro:" -ForegroundColor Cyan
-    Write-Host "  Window > Extensions > YeneCut AI" -ForegroundColor Gray
+    Write-Host "  In UDT: Add Plugin -> select apps\premiere-plugin\dist\manifest.json -> click Load" -ForegroundColor Gray
+    Write-Host "  In Premiere Pro: Window > UXP Plugins > YeneCut AI" -ForegroundColor Gray
     exit 0
 }
 
@@ -125,7 +126,8 @@ if ($healthy) {
 Write-Host "[6/6] Summary" -ForegroundColor Cyan
 if (Test-Path "$pluginDir\dist\manifest.json") {
     Write-Host "      Plugin build location: $pluginDir\dist" -ForegroundColor Green
-    Write-Host "      In Premiere Pro, open: Window > Extensions > YeneCut AI" -ForegroundColor Gray
+    Write-Host "      In UDT: Add Plugin -> select $pluginDir\dist\manifest.json -> Load" -ForegroundColor Gray
+    Write-Host "      In Premiere Pro: Window > UXP Plugins > YeneCut AI" -ForegroundColor Gray
 } else {
     Write-Host "      WARN: Plugin build missing - run setup-yenecut.ps1 or build-plugin first" -ForegroundColor Yellow
 }

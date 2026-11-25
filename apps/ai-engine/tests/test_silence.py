@@ -37,15 +37,22 @@ def test_health(client):
 
 
 def test_silence_detect_sync(client, wav_file):
-    response = client.post(
-        "/api/v1/silence/detect?sync=true",
-        json={"source_path": str(wav_file), "settings": {"threshold_db": -35.0, "min_silence_duration": 0.3}},
-    )
-    assert response.status_code == 200, response.text
-    data = response.json()
-    assert data["status"] == "completed"
-    assert data["duration"] > 0
-    assert isinstance(data["silence_regions"], list)
-    assert data["estimated_removable_duration"] >= 0
-    assert "provider" in data.get("detector_metadata", {})
-    assert data["detector_metadata"]["provider"] in ("energy", "silero")
+    from app.core.security import authorize_media_path, clear_path_authorizations
+
+    clear_path_authorizations()
+    authorize_media_path(wav_file)
+    try:
+        response = client.post(
+            "/api/v1/silence/detect?sync=true",
+            json={"source_path": str(wav_file), "settings": {"threshold_db": -35.0, "min_silence_duration": 0.3}},
+        )
+        assert response.status_code == 200, response.text
+        data = response.json()
+        assert data["status"] == "completed"
+        assert data["duration"] > 0
+        assert isinstance(data["silence_regions"], list)
+        assert data["estimated_removable_duration"] >= 0
+        assert "provider" in data.get("detector_metadata", {})
+        assert data["detector_metadata"]["provider"] in ("energy", "silero")
+    finally:
+        clear_path_authorizations()

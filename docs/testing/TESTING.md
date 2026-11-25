@@ -1,42 +1,26 @@
 # YENECUT AI — TESTING & QUALITY ASSURANCE GUIDE
 
-## 1. Automated Test Architecture
+## 1. Three-Level Testing Architecture
 
-YeneCut AI maintains test suites across both TypeScript (UXP plugin) and Python (local AI engine).
+YeneCut AI separates verification into three distinct levels so automated coverage is never confused with real Adobe Premiere Pro host verification:
 
-```
-                      ROOT TEST RUNNER
-                        (npm test)
-                            │
-            ┌───────────────┴───────────────┐
-            │                               │
-            ▼                               ▼
-   PREMIERE UXP PLUGIN              PYTHON AI ENGINE
-     (npm run test:plugin)           (npm run test:ai)
-            │                               │
-   - premiere.client.test.ts        - test_captions.py
-     * Time mapping                 - test_fonts.py
-     * Boundary clamping            - test_jobs.py
-     * Frame-accurate tick clock    - test_silence.py
-     * Unrelated clip isolation     - test_regressions.py
-   - App.test.tsx                     * Symlink & path traversal
-     * Dashboard rendering            * .prproj rejection
-     * Tab navigation                 * Zero-word-loss Amharic
-     * Destructive cut confirmation   * Token authentication
-```
+1. **Level 1 — Automated Unit Tests** (`vitest` & `pytest`):
+   - Pure timeline math (`timebase.test.ts`, `timeline.rebuild.test.ts` short-silence accounting), canonical subtitle pipelines (`test_captions.py`), Amharic normalization (`test_regressions.py`), and Windows filesystem security (`test_security_paths.py`).
+2. **Level 2 — Mocked Host Integration Tests** (`vitest` with `PremiereTimelineHostAdapter` & mock sequence/tracks):
+   - `timeline.transaction.test.ts` exercises the real `applySilenceCuts()` orchestration against a simulated Premiere host (verifying `lockedAccess`, single named `executeTransaction`, action registration, and failure handling).
+   - `timeline.rebuild.test.ts` exercises `verifyRebuildResult()` across multi-segment, multi-track, missing, duplicate, and full-removal cases.
+   - `compatibility.service.test.ts` & `premiere.client.test.ts` verify host capability checks and clip-isolation mapping against mocked UXP objects.
+3. **Level 3 — Live-Host Validation (Manual, NOT TESTED)** (`docs/testing/PREMIERE_PRO_VALIDATION_PLAN.md`):
+   - `LIV-01` through `LIV-19` must be executed inside a real Adobe Premiere Pro 25.6+ session on Windows (`Window → UXP Plugins → YeneCut AI`, loaded via `apps\premiere-plugin\dist\manifest.json` in UDT).
 
 ---
 
 ## 2. Running Automated Tests
 
-### Run All Tests (Root Workspace)
+### Run All Automated Tests (Root Workspace)
 ```bash
 npm test
 ```
-**Output (observed, M9 verification):**
-- 107 passing TypeScript tests in `apps/premiere-plugin` (`vitest run` across 7 test files)
-- 95 passing Python tests in `apps/ai-engine` (`python -m pytest tests -q` across 8 test files)
-- Total: 202 automated tests passing (`npm test` exits 0)
 
 ### Run TypeScript Suite Only
 ```bash
@@ -46,45 +30,27 @@ npm run test:plugin
 ### Run Python Suite Only
 ```bash
 npm run test:ai
-# or: python -m pytest apps/ai-engine/tests -q --rootdir=apps/ai-engine   (from repo root)
+# or from repo root:
+python -m pytest apps/ai-engine/tests -q --rootdir=apps/ai-engine
 ```
 
-### Run TypeScript Typecheck
+### Run TypeScript Typecheck & Production Build
 ```bash
 npm run typecheck:plugin
-# or: cd apps/premiere-plugin && tsc --noEmit   (exit code 0)
-```
-
-### Run Production Build
-```bash
 npm run build
-# or: npm run build:plugin
 ```
-
-### Observed Verification Results (M9 Remediation)
-
-| Suite | Command | Result |
-| :--- | :--- | :--- |
-| Plugin (TypeScript) | `vitest run` in `apps/premiere-plugin` | **107 passed** (0 failed across 7 test files) — includes timebase conversion (28 tests), timeline rebuild (17 tests), transaction & action locking (9 tests), client & safety (31 tests), compatibility (7 tests), clip identity (7 tests), UI (8 tests) |
-| TypeScript typecheck | `tsc --noEmit` | **exit 0** |
-| Plugin build | `npm run build` (`vite build && node scripts/validate-build.mjs`) | **passed** — Vite 8.3.8, dist/ validated UXP-ready |
-| Python engine | `python -m pytest tests -q` | **95 passed** (0 failed across 8 test files) — includes canonical subtitles & word timings without fabrication, token lifecycle, Amharic normalization, silence analyzer, chunking |
-| Root runner | `npm test` (`npm run test:plugin && npm run test:ai`) | **exit 0** (202 passed, 0 failed) |
-
-Pre-existing transient failures: two runs of the Python suite (`test_silence_analyzer.py`) failed while the test/implementation files were being updated concurrently in the working tree; the final suite is fully green.
 
 ---
 
 ## 3. Test Coverage Matrix
 
-| Area | Test File | Key Test Cases |
-| :--- | :--- | :--- |
-| **Time Mapping** | `premiere.client.test.ts` | Source in/out offsets, boundary clamping, non-zero in-points |
-| **Frame Rates** | `premiere.client.test.ts` | 23.976, 24, 25, 29.97, 30, 50, 59.94, 60 fps ticksPerFrame |
-| **Clip Isolation** | `premiere.client.test.ts` | Unrelated B-roll clip mapping isolation |
-| **Plugin UI** | `App.test.tsx` | Navigation, settings, font preview, confirmation requirement |
-| **Path Security** | `test_regressions.py` | Traversal checks, `.prproj` block, symlink escapes |
-| **Authentication** | `test_regressions.py` | 401 on missing token, 401 on invalid token |
-| **Zero-Word Loss** | `test_regressions.py` | Amharic sentence split word preservation, punctuation retention |
-| **VAD Silence** | `test_silence.py` | Synchronous silence detection, provider transparency |
-| **Ethiopic Fonts** | `test_fonts.py` | Catalog loading, font availability checks |
+| Area | Test File | Level | Key Test Cases |
+| :--- | :--- | :--- | :--- |
+| **Timebase & Frame Rates** | `timebase.test.ts` | Unit | 23.976, 24, 25, 29.97, 50, 59.94 fps `254016000000` tick clock |
+| **Rebuild & Short-Silence Accounting** | `timeline.rebuild.test.ts` | Unit + Mocked Host | Contiguous segment collapse, short-pause preservation (`minSilenceDuration`), multi-segment & multi-track `verifyRebuildResult()` |
+| **Transaction & Lock Orchestration** | `timeline.transaction.test.ts` | Mocked Host | Real `applySilenceCuts()` via `PremiereTimelineHostAdapter`, `lockedAccess`, single named transaction, refusal/failure surfacing |
+| **Clip Isolation & Mapping** | `premiere.client.test.ts`, `timeline.identity.test.ts` | Unit + Mocked Host | Unrelated track isolation, source in/out clamping, clip identity |
+| **Compatibility & UI** | `compatibility.service.test.ts`, `App.test.tsx` | Unit + Mocked Host | Minimum Premiere version (25.6+) detection, UI navigation, cut confirmation |
+| **Filesystem Security & Auth** | `test_security_paths.py`, `test_regressions.py` | Unit + FastAPI TestClient | Default-deny media/output roots, explicit clip authorization, UNC/device/extended/reserved/ADS/symlink/junction blocking, atomic overwrite, `401` token rejection |
+| **Captions & Word Timings** | `test_captions.py` | Unit | Canonical SRT/VTT/Premiere JSON, real word-timestamp preservation without fabrication, `am-ET` / `und` language handling |
+| **VAD, Audio & Fonts** | `test_silence.py`, `test_silence_analyzer.py`, `test_fonts.py`, `test_jobs.py` | Unit + API | Synchronous silence detection, provider metadata, font signature validation, job lifecycle |

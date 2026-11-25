@@ -179,7 +179,7 @@ export default function App() {
     if (!isPremiereAvailable()) {
       setProjectName("Premiere API unavailable");
       setSelectionWarning(
-        "⚠️ The Adobe Premiere Pro UXP API is not available. Open YeneCut AI from inside Premiere Pro (Window > Extensions)."
+        "⚠️ The Adobe Premiere Pro UXP API is not available. Open YeneCut AI from inside Premiere Pro (Window > UXP Plugins)."
       );
       return;
     }

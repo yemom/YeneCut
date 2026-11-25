@@ -48,15 +48,22 @@ def test_security_rejects_prproj_as_media(tmp_path):
 
 def test_security_font_validator(tmp_path):
     """Regression test: verify font validator accepts font files and rejects non-fonts."""
-    ttf = tmp_path / "AbyssinicaSIL.ttf"
-    ttf.write_bytes(b"\x00\x01\x00\x00" + b"\x00" * 100)
-    validated = validate_font_path(str(ttf))
-    assert validated.exists()
+    from app.core.security import authorize_font_root, clear_path_authorizations
 
-    fake = tmp_path / "script.exe"
-    fake.write_bytes(b"MZ")
-    with pytest.raises(SecurityError, match="unsupported font extension"):
-        validate_font_path(str(fake))
+    clear_path_authorizations()
+    authorize_font_root(tmp_path)
+    try:
+        ttf = tmp_path / "AbyssinicaSIL.ttf"
+        ttf.write_bytes(b"\x00\x01\x00\x00" + b"\x00" * 100)
+        validated = validate_font_path(str(ttf))
+        assert validated.exists()
+
+        fake = tmp_path / "script.exe"
+        fake.write_bytes(b"MZ")
+        with pytest.raises(SecurityError, match="unsupported font extension"):
+            validate_font_path(str(fake))
+    finally:
+        clear_path_authorizations()
 
 
 def test_silence_detection_response_allows_queued_status():
@@ -82,38 +89,50 @@ def test_silence_detection_response_allows_queued_status():
 
 def test_security_validate_source_path_validation(tmp_path):
     """Test path security on empty, nonexistent, oversized, and valid media files."""
-    from app.core.security import validate_output_path, sanitize_filename
+    from app.core.security import (
+        authorize_media_root,
+        authorize_output_root,
+        clear_path_authorizations,
+        sanitize_filename,
+        validate_output_path,
+    )
 
-    # Empty path
-    with pytest.raises(SecurityError, match="source_path is required"):
-        validate_source_path("", max_bytes=1024)
+    clear_path_authorizations()
+    authorize_media_root(tmp_path)
+    authorize_output_root(tmp_path / "subtitles")
+    try:
+        # Empty path
+        with pytest.raises(SecurityError, match="source_path is required"):
+            validate_source_path("", max_bytes=1024)
 
-    # Nonexistent file
-    with pytest.raises(SecurityError, match="source file does not exist"):
-        validate_source_path(str(tmp_path / "nonexistent.wav"), max_bytes=1024)
+        # Nonexistent file
+        with pytest.raises(SecurityError, match="source file does not exist"):
+            validate_source_path(str(tmp_path / "nonexistent.wav"), max_bytes=1024)
 
-    # Valid file
-    valid_wav = tmp_path / "valid.wav"
-    valid_wav.write_bytes(b"RIFF" + (36).to_bytes(4, "little") + b"WAVE" + b"\x00" * 32)
-    res = validate_source_path(str(valid_wav), max_bytes=1024)
-    assert res == valid_wav.resolve()
+        # Valid file
+        valid_wav = tmp_path / "valid.wav"
+        valid_wav.write_bytes(b"RIFF" + (36).to_bytes(4, "little") + b"WAVE" + b"\x00" * 32)
+        res = validate_source_path(str(valid_wav), max_bytes=1024)
+        assert res == valid_wav.resolve()
 
-    # Oversized file
-    with pytest.raises(SecurityError, match="outside allowed range"):
-        validate_source_path(str(valid_wav), max_bytes=10)
+        # Oversized file
+        with pytest.raises(SecurityError, match="outside allowed range"):
+            validate_source_path(str(valid_wav), max_bytes=10)
 
-    # Output path validation
-    out_valid = tmp_path / "subtitles" / "output.srt"
-    res_out = validate_output_path(str(out_valid))
-    assert res_out.suffix == ".srt"
-    assert res_out.parent.exists()
+        # Output path validation
+        out_valid = tmp_path / "subtitles" / "output.srt"
+        res_out = validate_output_path(str(out_valid))
+        assert res_out.suffix == ".srt"
+        assert res_out.parent.exists()
 
-    with pytest.raises(SecurityError, match="unsupported output extension"):
-        validate_output_path(str(tmp_path / "danger.bat"))
+        with pytest.raises(SecurityError, match="unsupported output extension"):
+            validate_output_path(str(tmp_path / "subtitles" / "danger.bat"))
 
-    # Sanitize filename
-    assert sanitize_filename("../evil<script>.wav") == "evilscript.wav"
-    assert sanitize_filename("") == "output"
+        # Sanitize filename
+        assert sanitize_filename("../evil<script>.wav") == "evilscript.wav"
+        assert sanitize_filename("") == "output"
+    finally:
+        clear_path_authorizations()
 
 
 def test_security_rejects_unc_network_paths():

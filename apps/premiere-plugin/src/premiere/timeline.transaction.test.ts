@@ -11,7 +11,13 @@
  */
 
 import { describe, it, expect, vi } from "vitest";
-import { verifyPlanFreshness, EditPlan } from "./timeline.service";
+import {
+  verifyPlanFreshness,
+  applySilenceCuts,
+  EditPlan,
+  PremiereTimelineHostAdapter,
+  ClipInfo,
+} from "./timeline.service";
 
 describe("Timeline Freshness & Transaction Safety", () => {
   const mockConstants = {
@@ -202,117 +208,235 @@ describe("Timeline Freshness & Transaction Safety", () => {
     expect(result.reason).toContain("Track access denied or locked");
   });
 
-  it("verifies single atomic transaction pattern for undo safety", () => {
-    // Verifies the Premiere Pro UXP executeTransaction contract:
-    // All individual action removals are registered onto an ActionGroup within
-    // a single transaction named 'YeneCut: Remove Silence' so Ctrl+Z reverses
-    // the entire batch in exactly one step.
-    const executedActions: any[] = [];
-    const mockActionGroup = {
-      addAction: (act: any) => executedActions.push(act),
-    };
+  describe("applySilenceCuts production orchestration via PremiereTimelineHostAdapter", () => {
+    function buildHostHarness(options?: {
+      executeTransactionResult?: boolean;
+      throwInLock?: string;
+      skipTimelineMutation?: boolean;
+    }) {
+      let insideLock = false;
+      const recordedCalls: { fn: string; insideLock: boolean; args?: any[] }[] = [];
+      const transactionNames: string[] = [];
+      const registeredActions: any[] = [];
+      let currentTrackItems: any[] = [];
 
-    let transactionExecuted = false;
-    let transactionName = "";
+      const origInPoint = { seconds: 0, ticks: "0" };
+      const origOutPoint = { seconds: 60, ticks: "15240960000000" };
 
-    const mockProject = {
-      executeTransaction: (callback: (group: any) => void, name: string) => {
-        transactionExecuted = true;
-        transactionName = name;
-        callback(mockActionGroup);
-      },
-      createRemoveItemsAction: (selection: any) => ({
-        type: "removeItems",
-        selection,
-      }),
-    };
+      const mockProjectItem = {
+        getId: async () => "clip-main",
+        getInPoint: async () => origInPoint,
+        getOutPoint: async () => origOutPoint,
+        createSetInPointAction: (tick: any) => {
+          recordedCalls.push({ fn: "createSetInPointAction", insideLock, args: [tick] });
+          return { type: "setInPoint", tick };
+        },
+        createSetOutPointAction: (tick: any) => {
+          recordedCalls.push({ fn: "createSetOutPointAction", insideLock, args: [tick] });
+          return { type: "setOutPoint", tick };
+        },
+        createSetInOutPointsAction: (inPt: any, outPt: any) => {
+          recordedCalls.push({ fn: "createSetInOutPointsAction", insideLock, args: [inPt, outPt] });
+          return { type: "setInOutPoints", inPt, outPt };
+        },
+      };
 
-    // Execute atomic transaction
-    mockProject.executeTransaction((actionGroup) => {
-      const action = mockProject.createRemoveItemsAction({ items: ["item1", "item2"] });
-      actionGroup.addAction(action);
-    }, "YeneCut: Remove Silence");
+      const initialItem = {
+        getProjectItem: async () => mockProjectItem,
+        getStartTime: async () => ({ seconds: 0 }),
+        getEndTime: async () => ({ seconds: 60 }),
+        getInPoint: async () => ({ seconds: 0 }),
+        getOutPoint: async () => ({ seconds: 60 }),
+      };
+      currentTrackItems = [initialItem];
 
-    expect(transactionExecuted).toBe(true);
-    expect(transactionName).toBe("YeneCut: Remove Silence");
-    expect(executedActions.length).toBe(1);
-    expect(executedActions[0].type).toBe("removeItems");
-  });
+      const makeTimelineItem = (start: number, end: number) => ({
+        getProjectItem: async () => mockProjectItem,
+        getStartTime: async () => ({ seconds: start }),
+        getEndTime: async () => ({ seconds: end }),
+        getInPoint: async () => ({ seconds: start }),
+        getOutPoint: async () => ({ seconds: end }),
+      });
 
-  it("verifies all action factories are called inside lockedAccess (P1 locking contract)", () => {
-    // Premiere Pro 26.3+ requires all create*Action() factory calls to execute
-    // inside project.lockedAccess(). This test verifies the contract.
-    const actionsCreatedInsideLock: string[] = [];
-    const actionsCreatedOutsideLock: string[] = [];
-    let insideLock = false;
+      const videoTrack = {
+        getTrackItems: () => currentTrackItems,
+      };
 
-    const mockEditor = {
-      createRemoveItemsAction: (_sel: any) => {
-        (insideLock ? actionsCreatedInsideLock : actionsCreatedOutsideLock).push("createRemoveItemsAction");
-        return { type: "removeItems" };
-      },
-      createOverwriteItemAction: (_item: any, _tick: any, _v: number, _a: number) => {
-        (insideLock ? actionsCreatedInsideLock : actionsCreatedOutsideLock).push("createOverwriteItemAction");
-        return { type: "overwriteItem" };
-      },
-    };
+      const mockSequence = {
+        getId: () => "seq-1",
+        getTimebase: async () => "10160640000", // 25 fps
+        getVideoTrack: async (idx: number) => (idx === 0 ? videoTrack : null),
+        getAudioTrack: async () => null,
+      };
 
-    const mockProjectItem = {
-      createSetInPointAction: (_tick: any) => {
-        (insideLock ? actionsCreatedInsideLock : actionsCreatedOutsideLock).push("createSetInPointAction");
-        return { type: "setInPoint" };
-      },
-      createSetOutPointAction: (_tick: any) => {
-        (insideLock ? actionsCreatedInsideLock : actionsCreatedOutsideLock).push("createSetOutPointAction");
-        return { type: "setOutPoint" };
-      },
-      createSetInOutPointsAction: (_in: any, _out: any) => {
-        (insideLock ? actionsCreatedInsideLock : actionsCreatedOutsideLock).push("createSetInOutPointsAction");
-        return { type: "setInOutPoints" };
-      },
-    };
+      const mockEditor = {
+        createRemoveItemsAction: (sel: any, ripple: boolean, mediaType: any) => {
+          recordedCalls.push({ fn: "createRemoveItemsAction", insideLock, args: [sel, ripple, mediaType] });
+          return { type: "removeItems", ripple, mediaType };
+        },
+        createOverwriteItemAction: (projItem: any, seqTick: any, vIdx: number, aIdx: number) => {
+          recordedCalls.push({ fn: "createOverwriteItemAction", insideLock, args: [projItem, seqTick, vIdx, aIdx] });
+          return { type: "overwriteItem", seqTick, vIdx, aIdx };
+        },
+      };
 
-    // Simulate the corrected applySilenceCuts locking pattern:
-    // All factory calls happen INSIDE lockedAccess.
-    const mockProject = {
-      lockedAccess: (cb: () => void) => {
-        insideLock = true;
-        cb();
-        insideLock = false;
-      },
-      executeTransaction: (cb: (group: any) => void, _name: string) => {
-        const group = { addAction: (_act: any) => {} };
-        cb(group);
-      },
-    };
+      const mockProject = {
+        lockedAccess: (cb: () => void) => {
+          if (options?.throwInLock) {
+            throw new Error(options.throwInLock);
+          }
+          insideLock = true;
+          try {
+            cb();
+          } finally {
+            insideLock = false;
+          }
+        },
+        executeTransaction: (cb: (group: any) => void, name: string) => {
+          transactionNames.push(name);
+          const group = {
+            addAction: (act: any) => registeredActions.push(act),
+          };
+          cb(group);
+          if (options?.executeTransactionResult === false) {
+            return false;
+          }
+          if (!options?.skipTimelineMutation) {
+            // Simulate Premiere applying the 3 overwrite segments [0,15], [15,30], [30,50]
+            currentTrackItems = [
+              makeTimelineItem(0, 15),
+              makeTimelineItem(15, 30),
+              makeTimelineItem(30, 50),
+            ];
+          }
+          return true;
+        },
+      };
 
-    mockProject.lockedAccess(() => {
-      mockProject.executeTransaction((group) => {
-        // Removal action created inside lock
-        const sel = { addItem: () => true };
-        const removeAction = mockEditor.createRemoveItemsAction(sel);
-        group.addAction(removeAction);
+      const mockPpro = {
+        Constants: {
+          TrackItemType: { CLIP: 1 },
+          MediaType: { VIDEO: "video", AUDIO: "audio" },
+        },
+        FrameRate: {
+          createWithValue: (fps: number) => ({ value: fps }),
+        },
+        TickTime: {
+          createWithTicks: (ticks: string) => ({ ticks }),
+          createWithFrameAndFrameRate: (frameIndex: number, frameRate: any) => ({
+            frameIndex,
+            frameRate,
+          }),
+        },
+        SequenceEditor: {
+          getEditor: () => mockEditor,
+        },
+        TrackItemSelection: {
+          createEmptySelection: (cb: (sel: any) => void) => {
+            const sel = { addItem: () => true };
+            cb(sel);
+            return true;
+          },
+        },
+      };
 
-        // Reinsert actions created inside lock
-        const inAction = mockProjectItem.createSetInPointAction({ ticks: 0 });
-        group.addAction(inAction);
-        const outAction = mockProjectItem.createSetOutPointAction({ ticks: 1000 });
-        group.addAction(outAction);
-        const overwriteAction = mockEditor.createOverwriteItemAction(mockProjectItem, { ticks: 0 }, 0, -1);
-        group.addAction(overwriteAction);
+      const adapter: PremiereTimelineHostAdapter = {
+        getPremiere: () => mockPpro,
+        getActiveProject: async () => mockProject,
+        getActiveSequence: async () => mockSequence,
+      };
 
-        // Restore actions created inside lock
-        const restoreAction = mockProjectItem.createSetInOutPointsAction({ ticks: 0 }, { ticks: 9999 });
-        group.addAction(restoreAction);
-      }, "YeneCut: Remove Silence");
+      const targetClip: ClipInfo = {
+        name: "Clip.mp4",
+        mediaPath: "C:\\Media\\clip.mp4",
+        startInSequence: 0,
+        endInSequence: 60,
+        sourceInPoint: 0,
+        sourceOutPoint: 60,
+        trackIndex: 0,
+        trackType: "video",
+      };
+
+      return { adapter, targetClip, recordedCalls, transactionNames, registeredActions };
+    }
+
+    it("registers removal, all 3 speech-segment insertions, and in/out restoration inside lockedAccess and a single named transaction", async () => {
+      const harness = buildHostHarness();
+      const silences = [
+        { start: 15, end: 20 },
+        { start: 35, end: 40 },
+      ];
+
+      const result = await applySilenceCuts(silences, harness.targetClip, 25, 0, false, harness.adapter);
+
+      expect(result.success).toBe(true);
+      expect(result.verified).toBe(true);
+      expect(result.cutsApplied).toBe(3);
+
+      // Single named transaction
+      expect(harness.transactionNames).toEqual(["YeneCut: Remove Silence"]);
+
+      // Every action factory ran inside project.lockedAccess()
+      expect(harness.recordedCalls.length).toBeGreaterThan(0);
+      expect(harness.recordedCalls.every((c) => c.insideLock)).toBe(true);
+
+      // Verify exact action counts: 1 remove + 3*(setIn + setOut + overwrite) + 1 restore = 11
+      const byFn = (name: string) => harness.recordedCalls.filter((c) => c.fn === name);
+      expect(byFn("createRemoveItemsAction")).toHaveLength(1);
+      expect(byFn("createSetInPointAction")).toHaveLength(3);
+      expect(byFn("createSetOutPointAction")).toHaveLength(3);
+      expect(byFn("createOverwriteItemAction")).toHaveLength(3);
+      expect(byFn("createSetInOutPointsAction")).toHaveLength(1);
+      expect(harness.registeredActions).toHaveLength(11);
     });
 
-    // All factories were called inside the lock — none outside
-    expect(actionsCreatedInsideLock).toContain("createRemoveItemsAction");
-    expect(actionsCreatedInsideLock).toContain("createSetInPointAction");
-    expect(actionsCreatedInsideLock).toContain("createSetOutPointAction");
-    expect(actionsCreatedInsideLock).toContain("createOverwriteItemAction");
-    expect(actionsCreatedInsideLock).toContain("createSetInOutPointsAction");
-    expect(actionsCreatedOutsideLock).toHaveLength(0);
+    it("surfaces executeTransaction refusal accurately without reporting false success", async () => {
+      const harness = buildHostHarness({ executeTransactionResult: false });
+      const result = await applySilenceCuts(
+        [{ start: 15, end: 20 }],
+        harness.targetClip,
+        25,
+        0,
+        false,
+        harness.adapter
+      );
+
+      expect(result.success).toBe(false);
+      expect(result.cutsApplied).toBe(0);
+      expect(result.message).toContain("Premiere did not execute the rebuild transaction");
+    });
+
+    it("surfaces lockedAccess failure accurately without reporting false success", async () => {
+      const harness = buildHostHarness({ throwInLock: "Project lock unavailable" });
+      const result = await applySilenceCuts(
+        [{ start: 15, end: 20 }],
+        harness.targetClip,
+        25,
+        0,
+        false,
+        harness.adapter
+      );
+
+      expect(result.success).toBe(false);
+      expect(result.cutsApplied).toBe(0);
+      expect(result.message).toContain("Premiere lock failed: Project lock unavailable");
+    });
+
+    it("reports verified=false when timeline items do not match expected segments after transaction", async () => {
+      const harness = buildHostHarness({ skipTimelineMutation: true });
+      const result = await applySilenceCuts(
+        [{ start: 15, end: 20 }, { start: 35, end: 40 }],
+        harness.targetClip,
+        25,
+        0,
+        false,
+        harness.adapter
+      );
+
+      expect(result.success).toBe(true);
+      expect(result.verified).toBe(false);
+      expect(result.verification?.missingCount).toBe(3);
+      expect(result.message).toContain("Timeline verification incomplete");
+    });
   });
 });
