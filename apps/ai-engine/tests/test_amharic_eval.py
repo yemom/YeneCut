@@ -4,15 +4,14 @@ Tests for Amharic Speech & Caption Evaluation Framework.
 
 from __future__ import annotations
 
-import pytest
+from app.engines.subtitles.segmenter import segment_transcript
+from app.schemas.models import TranscriptSegment
 from tools.evaluate_amharic import (
     AMHARIC_EVAL_BENCHMARK,
     compute_cer,
     compute_wer,
     normalize_amharic_text,
 )
-from app.engines.subtitles.segmenter import segment_transcript
-from app.schemas.models import TranscriptSegment
 
 
 def test_wer_identical_strings():

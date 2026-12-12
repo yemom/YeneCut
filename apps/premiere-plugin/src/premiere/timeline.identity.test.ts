@@ -12,13 +12,11 @@
 
 import { describe, it, expect } from "vitest";
 import {
-  mapSourceToSequenceTime,
   mapSilenceIntervalsToSequence,
   ClipInfo,
 } from "./premiere.client";
 
 describe("Timeline Identity: Multi-Instance Source Media Isolation", () => {
-  const SOURCE_MEDIA_ID = "project-item-guid-12345";
   const MEDIA_FILE = "C:\\Media\\interview_raw.mp4";
 
   // Three distinct instances of the EXACT SAME source media file on the timeline
@@ -69,9 +67,9 @@ describe("Timeline Identity: Multi-Instance Source Media Isolation", () => {
     // It is OUTSIDE instanceIntro (0–30s) and OUTSIDE instanceOutro (150–180s)
     const silenceIntervals = [{ start: 50.0, end: 60.0 }];
 
-    const mappedMain = mapSilenceIntervalsToSequence(silenceIntervals, instanceMain);
-    const mappedIntro = mapSilenceIntervalsToSequence(silenceIntervals, instanceIntro);
-    const mappedOutro = mapSilenceIntervalsToSequence(silenceIntervals, instanceOutroOnV2);
+    const mappedMain = mapSilenceIntervalsToSequence(silenceIntervals, instanceMain, 25);
+    const mappedIntro = mapSilenceIntervalsToSequence(silenceIntervals, instanceIntro, 25);
+    const mappedOutro = mapSilenceIntervalsToSequence(silenceIntervals, instanceOutroOnV2, 25);
 
     // Main gets mapped to sequence time 140s–150s (120 + (50 - 30))
     expect(mappedMain.length).toBe(1);
@@ -87,8 +85,8 @@ describe("Timeline Identity: Multi-Instance Source Media Isolation", () => {
     // Silence detected in source media at 10s–20s (belongs to Intro soundbite)
     const silenceIntervals = [{ start: 10.0, end: 20.0 }];
 
-    const mappedMain = mapSilenceIntervalsToSequence(silenceIntervals, instanceMain);
-    const mappedIntro = mapSilenceIntervalsToSequence(silenceIntervals, instanceIntro);
+    const mappedMain = mapSilenceIntervalsToSequence(silenceIntervals, instanceMain, 25);
+    const mappedIntro = mapSilenceIntervalsToSequence(silenceIntervals, instanceIntro, 25);
 
     expect(mappedIntro.length).toBe(1);
     expect(mappedIntro[0].start).toBeCloseTo(10.0, 1);
@@ -179,7 +177,7 @@ describe("Timeline Identity: Boundary Protection & Overlapping Clip Safety", () 
   it("ensures B-roll overlay on V2 is not modified by interview silence cuts", () => {
     // Silence in interview source at 20s–30s -> Sequence time 120s–130s
     const interviewSilence = [{ start: 20.0, end: 30.0 }];
-    const mapped = mapSilenceIntervalsToSequence(interviewSilence, targetClip);
+    const mapped = mapSilenceIntervalsToSequence(interviewSilence, targetClip, 25);
 
     expect(mapped.length).toBe(1);
     expect(mapped[0].start).toBeCloseTo(120.0, 1);
@@ -225,7 +223,7 @@ describe("Timeline Identity: Identical Source In/Out Repeated at Different Posit
     const silence = [{ start: 2.0, end: 4.0 }];
 
     // Targeted at Instance 1
-    const mappedForInstance1 = mapSilenceIntervalsToSequence(silence, stingInstance1);
+    const mappedForInstance1 = mapSilenceIntervalsToSequence(silence, stingInstance1, 25);
     expect(mappedForInstance1.length).toBe(1);
     expect(mappedForInstance1[0].start).toBeCloseTo(2.0, 1);
     expect(mappedForInstance1[0].end).toBeCloseTo(4.0, 1);
@@ -237,7 +235,7 @@ describe("Timeline Identity: Identical Source In/Out Repeated at Different Posit
     expect(cutsOverlapInstance2).toBe(false);
 
     // Targeted at Instance 2
-    const mappedForInstance2 = mapSilenceIntervalsToSequence(silence, stingInstance2);
+    const mappedForInstance2 = mapSilenceIntervalsToSequence(silence, stingInstance2, 25);
     expect(mappedForInstance2.length).toBe(1);
     expect(mappedForInstance2[0].start).toBeCloseTo(102.0, 1);
     expect(mappedForInstance2[0].end).toBeCloseTo(104.0, 1);

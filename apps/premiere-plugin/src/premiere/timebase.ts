@@ -8,13 +8,17 @@
  * `Sequence.getTimebase()` returns a string whose numeric value is the number of
  * ticks PER FRAME for that sequence's frame rate.
  *
- * Example:
- *   24.0 fps   → getTimebase() → "10584000000"  (254016000000 / 24   = 10584000000)
- *   25.0 fps   → getTimebase() → "10160640000"  (254016000000 / 25   = 10160640000)
- *   29.97 fps  → getTimebase() → "8486880000"   (254016000000 / 29.97 ≈ 8477040384, rounded by Premiere)
- *   23.976 fps → getTimebase() → "10595200000"  (254016000000 / 23.976 ≈ 10595200000)
- *   50.0 fps   → getTimebase() → "5080320000"   (254016000000 / 50   = 5080320000)
- *   59.94 fps  → getTimebase() → "4237920000"   (254016000000 / 59.94 ≈ 4237920000)
+ * Example (exact values for rational NTSC rates):
+ *   24.0 fps   → getTimebase() → "10584000000"  (254016000000 / 24            = 10584000000)
+ *   25.0 fps   → getTimebase() → "10160640000"  (254016000000 / 25            = 10160640000)
+ *   30.0 fps   → getTimebase() → "8467200000"   (254016000000 / 30            = 8467200000)
+ *   29.97 fps  → getTimebase() → "8475667200"   (254016000000 × 1001 / 30000  = 8475667200)
+ *   23.976 fps → getTimebase() → "10594584000"  (254016000000 × 1001 / 24000  = 10594584000)
+ *   50.0 fps   → getTimebase() → "5080320000"   (254016000000 / 50            = 5080320000)
+ *   59.94 fps  → getTimebase() → "4237833600"   (254016000000 × 1001 / 60000  = 4237833600)
+ *
+ * Premiere may report a slightly rounded integer; the frame rate is always
+ * derived as ADOBE_TICK_CLOCK / ticksPerFrame, never from a hardcoded table.
  *
  * API EVIDENCE:
  *   Sequence.getTimebase() — premierepro.d.ts, since Premiere 25.6
@@ -51,10 +55,10 @@ export interface TimecodeInfo {
  */
 export function deriveFrameRateFromTimebase(rawTimebase: string | number): TimecodeInfo {
   const ticksPerFrame = typeof rawTimebase === "string"
-    ? parseFloat(rawTimebase)
+    ? (rawTimebase.trim() === "" ? NaN : Number(rawTimebase.trim()))
     : rawTimebase;
 
-  if (!isFinite(ticksPerFrame) || ticksPerFrame <= 0) {
+  if (!Number.isFinite(ticksPerFrame) || ticksPerFrame <= 0) {
     throw new Error(
       `Invalid timebase value: "${rawTimebase}". Expected a positive number of ticks-per-frame.`
     );
@@ -94,24 +98,41 @@ export function deriveFrameRateFromTimebase(rawTimebase: string | number): Timec
  * @param sequence - The active Premiere Pro Sequence object.
  * @throws Error when the frame rate cannot be established.
  */
-export async function getSequenceFrameRate(sequence: any): Promise<TimecodeInfo> {
+export async function getSequenceFrameRate(sequence: unknown): Promise<TimecodeInfo> {
+  if (!sequence || typeof sequence !== "object") {
+    throw new Error("Cannot determine sequence frame rate: active sequence is unavailable.");
+  }
+  const seq = sequence as {
+    getSettings?: () => Promise<{ getVideoFrameRate?: () => { value?: number; ticksPerFrame?: number } }>;
+    getTimebase?: () => Promise<string | number>;
+  };
+
   // Attempt 1: SequenceSettings.getVideoFrameRate() (Premiere 26.2+)
-  try {
-    const settings = await sequence.getSettings();
-    if (settings && typeof settings.getVideoFrameRate === "function") {
-      const fr = settings.getVideoFrameRate();
-      if (fr && typeof fr.value === "number" && fr.value > 0 && typeof fr.ticksPerFrame === "number") {
-        validateFrameRate(fr.value, "SequenceSettings.getVideoFrameRate()");
-        return { frameRate: fr.value, ticksPerFrame: fr.ticksPerFrame };
+  if (typeof seq.getSettings === "function") {
+    try {
+      const settings = await seq.getSettings();
+      if (settings && typeof settings.getVideoFrameRate === "function") {
+        const fr = settings.getVideoFrameRate();
+        if (fr && typeof fr.value === "number" && Number.isFinite(fr.value) && fr.value > 0) {
+          validateFrameRate(fr.value, "SequenceSettings.getVideoFrameRate()");
+          const ticksPerFrame =
+            typeof fr.ticksPerFrame === "number" && Number.isFinite(fr.ticksPerFrame) && fr.ticksPerFrame > 0
+              ? Math.round(fr.ticksPerFrame)
+              : Math.round(ADOBE_TICK_CLOCK / fr.value);
+          return { frameRate: fr.value, ticksPerFrame };
+        }
       }
+    } catch (err) {
+      if (err instanceof Error && err.message.includes("out of the valid range")) {
+        throw err;
+      }
+      // Fall through to getTimebase()
     }
-  } catch {
-    // Fall through to getTimebase()
   }
 
   // Attempt 2: Sequence.getTimebase() (Premiere 25.6+)
-  if (typeof sequence.getTimebase === "function") {
-    const raw = await sequence.getTimebase();
+  if (typeof seq.getTimebase === "function") {
+    const raw = await seq.getTimebase();
     // getTimebase() returns ticks-per-frame as a string
     return deriveFrameRateFromTimebase(raw);
   }

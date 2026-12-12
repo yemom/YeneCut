@@ -36,7 +36,7 @@ def correct_punctuation(text: str) -> str:
 def detect_duplicate_words(text: str) -> list[str]:
     words = text.split()
     duplicates = []
-    for previous, current in zip(words, words[1:]):
+    for previous, current in zip(words, words[1:], strict=False):
         if previous == current:
             duplicates.append(current)
     return duplicates

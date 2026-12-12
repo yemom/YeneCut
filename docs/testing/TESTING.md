@@ -53,4 +53,25 @@ npm run build
 | **Compatibility & UI** | `compatibility.service.test.ts`, `App.test.tsx` | Unit + Mocked Host | Minimum Premiere version (25.6+) detection, UI navigation, cut confirmation |
 | **Filesystem Security & Auth** | `test_security_paths.py`, `test_regressions.py` | Unit + FastAPI TestClient | Default-deny media/output roots, explicit clip authorization, UNC/device/extended/reserved/ADS/symlink/junction blocking, atomic overwrite, `401` token rejection |
 | **Captions & Word Timings** | `test_captions.py` | Unit | Canonical SRT/VTT/Premiere JSON, real word-timestamp preservation without fabrication, `am-ET` / `und` language handling |
-| **VAD, Audio & Fonts** | `test_silence.py`, `test_silence_analyzer.py`, `test_fonts.py`, `test_jobs.py` | Unit + API | Synchronous silence detection, provider metadata, font signature validation, job lifecycle |
+| **VAD, Audio & Fonts** | `test_silence.py`, `test_silence_analyzer.py`, `test_fonts.py`, `test_jobs.py` | Unit + API | Synchronous silence detection, provider metadata, sensitivity/short-pause behavior, font signature validation, job lifecycle, bounded inference |
+| **FFmpeg Safety** | `test_ffmpeg.py` | Unit | Pipe-drain (no deadlock), timeout, cancellation, missing binary, temp cleanup, chunk slicing |
+| **Chunked Whisper** | `test_whisper_chunked.py` | Unit + Mocked Model | 6-hour streaming extraction, boundary word de-duplication, extraction failure context, cancellation cleanup |
+| **Selection Identity** | `context-selection.test.ts` | Unit | Selected timeline clip used strictly; no Project Bin substitution; ambiguity rejected |
+
+---
+
+## 4. Latest Observed Automated Results
+
+Run on **2026-12-12** (Windows, Node/npm workspace, Python 3.13.4). These are automated/mocked results only; they are **not** live Premiere Pro validation.
+
+| Command | Observed result |
+| :--- | :--- |
+| `npm run test:plugin` | **PASS** — 159 tests in 8 files |
+| `python -m pytest apps/ai-engine/tests -q --rootdir=apps/ai-engine` | **PASS** — 144 tests |
+| `npm test` | **PASS** — plugin suite + Python suite |
+| `npm run typecheck:plugin` | **PASS** — no TypeScript errors |
+| `npm run lint` | **PASS** — 0 errors, warnings only (Adobe host-boundary `any`) |
+| `python -m ruff check apps/ai-engine` | **PASS** |
+| `npm run build` | **PASS** — UXP build validated |
+
+**Not executed here:** live-host Premiere Pro validation (`LIV-01`…`LIV-19`, `NOT TESTED`) and human-reviewed real Amharic audio evaluation (`NOT TESTED`). Automated tests cannot establish host compatibility or Amharic accuracy.

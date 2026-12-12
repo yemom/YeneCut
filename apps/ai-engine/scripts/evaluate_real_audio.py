@@ -5,8 +5,9 @@ import json
 from pathlib import Path
 from typing import Any
 
-from app.core.security import authorize_media_path
 from app.engines.silence.analyzer import analyze_silence
+
+from app.core.security import authorize_media_path
 from app.schemas.models import SilenceSettings
 
 

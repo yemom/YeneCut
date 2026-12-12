@@ -9,6 +9,7 @@
     "validate": "node scripts/validate-build.mjs",
     "dev": "concurrently -k -n vite,types \"vite build --watch\" \"tsc --watch --noEmit --preserveWatchOutput\"",
     "typecheck": "tsc --noEmit",
+    "lint": "eslint src",
     "test": "vitest run"
   },
   "dependencies": {
@@ -17,7 +18,9 @@
   },
   "devDependencies": {
     "@adobe/cc-ext-uxp-types": "^7.3.1",
+    "@adobe/eslint-plugin-premierepro": "^27.0.0",
     "@adobe/premierepro": "^27.0.0",
+    "@eslint/js": "^10.0.1",
     "@testing-library/jest-dom": "^7.0.1",
     "@testing-library/react": "^16.3.3",
     "@types/node": "^22.10.2",
@@ -25,9 +28,12 @@
     "@types/react-dom": "^18.3.1",
     "@vitejs/plugin-react": "^4.3.4",
     "concurrently": "^9.2.1",
+    "eslint": "^10.15.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
     "jsdom": "^24.1.0",
     "rimraf": "^6.0.1",
     "typescript": "^5.9.3",
+    "typescript-eslint": "^8.74.0",
     "vite": "^8.3.8",
     "vitest": "^2.1.4"
   },

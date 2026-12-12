@@ -250,12 +250,12 @@ describe("Timeline Freshness & Transaction Safety", () => {
       };
       currentTrackItems = [initialItem];
 
-      const makeTimelineItem = (start: number, end: number) => ({
+      const makeTimelineItem = (start: number, end: number, sourceStart: number = start, sourceEnd: number = end) => ({
         getProjectItem: async () => mockProjectItem,
         getStartTime: async () => ({ seconds: start }),
         getEndTime: async () => ({ seconds: end }),
-        getInPoint: async () => ({ seconds: start }),
-        getOutPoint: async () => ({ seconds: end }),
+        getInPoint: async () => ({ seconds: sourceStart }),
+        getOutPoint: async () => ({ seconds: sourceEnd }),
       });
 
       const videoTrack = {
@@ -304,9 +304,9 @@ describe("Timeline Freshness & Transaction Safety", () => {
           if (!options?.skipTimelineMutation) {
             // Simulate Premiere applying the 3 overwrite segments [0,15], [15,30], [30,50]
             currentTrackItems = [
-              makeTimelineItem(0, 15),
-              makeTimelineItem(15, 30),
-              makeTimelineItem(30, 50),
+              makeTimelineItem(0, 15, 0, 15),
+              makeTimelineItem(15, 30, 20, 35),
+              makeTimelineItem(30, 50, 40, 60),
             ];
           }
           return true;
@@ -437,6 +437,28 @@ describe("Timeline Freshness & Transaction Safety", () => {
       expect(result.verified).toBe(false);
       expect(result.verification?.missingCount).toBe(3);
       expect(result.message).toContain("Timeline verification incomplete");
+    });
+
+    it("refuses to apply cuts when sequence frame rate cannot be determined (no silent 25 fps fallback)", async () => {
+      const harness = buildHostHarness();
+      const badAdapter: PremiereTimelineHostAdapter = {
+        ...harness.adapter,
+        getActiveSequence: async () => ({ getId: () => "seq-no-fps" }),
+      };
+
+      const result = await applySilenceCuts(
+        [{ start: 15, end: 20 }],
+        harness.targetClip,
+        undefined,
+        0,
+        false,
+        badAdapter
+      );
+
+      expect(result.success).toBe(false);
+      expect(result.cutsApplied).toBe(0);
+      expect(result.message).toContain("unable to determine sequence frame rate");
+      expect(harness.recordedCalls).toHaveLength(0);
     });
   });
 });

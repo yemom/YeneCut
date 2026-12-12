@@ -10,26 +10,89 @@
  * and the Adobe Premiere UXP documentation (developer.adobe.com/premiere-pro/uxp).
  */
 
-declare const require: (id: string) => any;
+declare const require: (id: string) => unknown;
 
-function getUxp(): any | null {
+interface UxpHostShape {
+  name?: unknown;
+  version?: unknown;
+  buildNumber?: unknown;
+  applicationPath?: unknown;
+  uiLocale?: unknown;
+}
+
+export interface UxpRuntimeShape {
+  version?: unknown;
+  host?: UxpHostShape;
+}
+
+interface SequenceSettingsShape {
+  getVideoFrameRate?: () => unknown;
+}
+
+interface SequenceProjectItemShape {
+  createSetInPointAction?: unknown;
+  createSetOutPointAction?: unknown;
+  createSetInOutPointsAction?: unknown;
+}
+
+interface SequenceShape {
+  guid?: unknown;
+  getTimebase?: () => Promise<unknown> | unknown;
+  getSettings?: () => Promise<SequenceSettingsShape | null> | SequenceSettingsShape | null;
+  getProjectItem?: () => Promise<SequenceProjectItemShape | null>;
+}
+
+interface ProjectInstanceShape {
+  executeTransaction?: unknown;
+  lockedAccess?: unknown;
+  getActiveSequence?: () => Promise<SequenceShape | null>;
+}
+
+interface SequenceEditorShape {
+  createOverwriteItemAction?: unknown;
+  createRemoveItemsAction?: unknown;
+}
+
+export interface PremiereRuntimeShape {
+  Project?: {
+    getActiveProject?: () => Promise<ProjectInstanceShape | null>;
+    prototype?: {
+      executeTransaction?: unknown;
+      lockedAccess?: unknown;
+    };
+  };
+  SequenceEditor?: {
+    getEditor?: (sequence: SequenceShape) => SequenceEditorShape | null;
+    prototype?: {
+      createOverwriteItemAction?: unknown;
+      createRemoveItemsAction?: unknown;
+    };
+  };
+  Transcript?: {
+    createImportTextSegmentsAction?: unknown;
+    prototype?: {
+      createImportTextSegmentsAction?: unknown;
+    };
+  };
+}
+
+function getUxp(): UxpRuntimeShape | null {
   try {
-    return require("uxp");
+    return require("uxp") as UxpRuntimeShape;
   } catch {
     return null;
   }
 }
 
-function getPremiere(): any | null {
+function getPremiere(): PremiereRuntimeShape | null {
   try {
-    return require("premierepro");
+    return require("premierepro") as PremiereRuntimeShape;
   } catch {
     return null;
   }
 }
 
-// eslint-disable-next-line @typescript-eslint/no-var-requires
-const pluginPackage = require("../../package.json");
+const pluginPackage = require("../../package.json") as { version?: string };
 
 export const PLUGIN_VERSION: string = pluginPackage?.version || "0.0.0";
 
@@ -67,7 +130,7 @@ export interface PremiereCapabilities {
   canOverwriteItems: boolean;
   /** SequenceEditor.createRemoveItemsAction — Adobe docs: since 25.6 */
   canRemoveItems: boolean;
-  /** Native transcript insertion — present in this build (feature-detected at runtime) */
+  /** Native transcript insertion — feature-detected at runtime */
   hasNativeTranscriptInsertion: boolean;
 
   timelineEditingStatus: CompatibilityState;
@@ -99,15 +162,15 @@ export function isVersionAtLeast(version: string, minVersion: string): boolean {
   return true;
 }
 
-export function getUxpRuntimeVersion(): string | null {
-  const uxp = getUxp();
+export function getUxpRuntimeVersion(uxpOverride?: UxpRuntimeShape | null): string | null {
+  const uxp = uxpOverride !== undefined ? uxpOverride : getUxp();
   if (!uxp) return null;
   const v = uxp.version;
   if (typeof v === "string" && v.length > 0) return v;
   return null;
 }
 
-function detectSequenceGuidSupport(sequence: any): boolean {
+function detectSequenceGuidSupport(sequence: SequenceShape | null): boolean {
   try {
     return typeof sequence?.guid !== "undefined";
   } catch {
@@ -115,13 +178,13 @@ function detectSequenceGuidSupport(sequence: any): boolean {
   }
 }
 
-function detectSequenceTimebaseSupport(sequence: any): boolean {
+function detectSequenceTimebaseSupport(sequence: SequenceShape | null): boolean {
   return typeof sequence?.getTimebase === "function";
 }
 
-async function detectSequenceFrameRateSupport(sequence: any): Promise<boolean> {
+async function detectSequenceFrameRateSupport(sequence: SequenceShape | null): Promise<boolean> {
   try {
-    const settings = await sequence?.getSettings();
+    const settings = await sequence?.getSettings?.();
     return typeof settings?.getVideoFrameRate === "function";
   } catch {
     return false;
@@ -132,9 +195,11 @@ async function detectSequenceFrameRateSupport(sequence: any): Promise<boolean> {
  * Detect the host version and evaluate YeneCut feature support.
  * Never throws: a missing host is reported as "unsupported" with reasons.
  */
-export async function getPremiereCompatibility(): Promise<PremiereCapabilities> {
-  const uxp = getUxp();
-  const ppro = getPremiere();
+export async function getPremiereCompatibility(
+  runtimeOverrides?: { uxp?: UxpRuntimeShape | null; ppro?: PremiereRuntimeShape | null }
+): Promise<PremiereCapabilities> {
+  const uxp = runtimeOverrides?.uxp !== undefined ? runtimeOverrides.uxp : getUxp();
+  const ppro = runtimeOverrides?.ppro !== undefined ? runtimeOverrides.ppro : getPremiere();
 
   const warnings: string[] = [];
   const notes: string[] = [];
@@ -152,7 +217,7 @@ export async function getPremiereCompatibility(): Promise<PremiereCapabilities> 
     hostVersion: hostInfo?.version || "0.0.0",
     hostInfo,
     pluginVersion: PLUGIN_VERSION,
-    uxpRuntimeVersion: getUxpRuntimeVersion(),
+    uxpRuntimeVersion: getUxpRuntimeVersion(uxp),
 
     canUsePublicTimelineEditor: false,
     canReadSequenceGuid: false,
@@ -190,22 +255,47 @@ export async function getPremiereCompatibility(): Promise<PremiereCapabilities> 
     return caps;
   }
 
-  caps.canUsePublicTimelineEditor = true;
-  caps.canExecuteTransactions = typeof ppro.Project?.executeTransaction === "function" && typeof ppro.Project?.lockedAccess === "function";
-  caps.canOverwriteItems = true; // SequenceEditor since 25.6
-  caps.canRemoveItems = true; // SequenceEditor since 25.6
+  caps.canUsePublicTimelineEditor = typeof ppro.SequenceEditor?.getEditor === "function";
+  caps.hasNativeTranscriptInsertion =
+    typeof ppro.Transcript?.createImportTextSegmentsAction === "function" ||
+    typeof ppro.Transcript?.prototype?.createImportTextSegmentsAction === "function";
 
-  // ── Feature detection (runtime, per Adobe docs min versions) ──────
+  // Check prototype methods first; refine on active Project/Sequence instances below.
+  caps.canExecuteTransactions =
+    typeof ppro.Project?.prototype?.executeTransaction === "function" &&
+    typeof ppro.Project?.prototype?.lockedAccess === "function";
+  caps.canOverwriteItems =
+    typeof ppro.SequenceEditor?.prototype?.createOverwriteItemAction === "function";
+  caps.canRemoveItems =
+    typeof ppro.SequenceEditor?.prototype?.createRemoveItemsAction === "function";
+
+  // ── Feature detection (runtime, on active Project / Sequence) ─────
   try {
-    const project = await ppro.Project.getActiveProject();
-    const sequence = project ? await project.getActiveSequence() : null;
+    const project = await ppro.Project?.getActiveProject?.();
+    if (project) {
+      caps.canExecuteTransactions =
+        typeof project.executeTransaction === "function" &&
+        typeof project.lockedAccess === "function";
+    }
+
+    const sequence = project ? await project.getActiveSequence?.() : null;
     if (sequence) {
       caps.canReadSequenceGuid = detectSequenceGuidSupport(sequence);
       caps.canGetSequenceTimebase = detectSequenceTimebaseSupport(sequence);
       caps.canGetSequenceFrameRate = await detectSequenceFrameRateSupport(sequence);
 
-      // ProjectItem point actions: Adobe docs say present since 25.6.
-      // Feature-detect on the sequence's own project item when available.
+      if (typeof ppro.SequenceEditor?.getEditor === "function") {
+        try {
+          const editor = ppro.SequenceEditor.getEditor(sequence);
+          if (editor) {
+            caps.canOverwriteItems = typeof editor.createOverwriteItemAction === "function";
+            caps.canRemoveItems = typeof editor.createRemoveItemsAction === "function";
+          }
+        } catch {
+          // Leave prototype-based detection if editor instantiation fails for this sequence.
+        }
+      }
+
       const seqProjectItem = await sequence.getProjectItem?.().catch(() => null);
       caps.canSetProjectItemPoints =
         typeof seqProjectItem?.createSetInPointAction === "function" &&
@@ -216,20 +306,26 @@ export async function getPremiereCompatibility(): Promise<PremiereCapabilities> 
       }
     }
   } catch {
-    // Active sequence detection is optional for capability reporting.
+    // Active project/sequence detection is optional when no project is open yet.
   }
 
   // ── Status classification ─────────────────────────────────────────
-  if (caps.canGetSequenceFrameRate) {
+  if (!caps.canUsePublicTimelineEditor || !caps.canExecuteTransactions) {
+    caps.timelineEditingStatus = "unsupported";
+    warnings.push("Timeline editing APIs (SequenceEditor / Project transactions) could not be detected on this host.");
+  } else if (caps.canGetSequenceFrameRate) {
     caps.timelineEditingStatus = "supported";
-  } else {
+  } else if (caps.canGetSequenceTimebase) {
     caps.timelineEditingStatus = "limited";
     warnings.push(
       `Premiere Pro ${FRAME_RATE_MIN_VERSION} is required for SequenceSettings.getVideoFrameRate(). ` +
-      `YeneCut falls back to Sequence.getTimebase() for frame-accurate cuts on this host.`
+      `YeneCut uses Sequence.getTimebase() for frame-accurate cuts on this host.`
     );
+  } else {
+    caps.timelineEditingStatus = "limited";
+    warnings.push("Neither SequenceSettings.getVideoFrameRate() nor Sequence.getTimebase() is available on the active sequence.");
   }
-  caps.frameRateStatus = caps.canGetSequenceFrameRate ? "supported" : "limited";
+  caps.frameRateStatus = caps.canGetSequenceFrameRate ? "supported" : (caps.canGetSequenceTimebase ? "limited" : "unsupported");
 
   if (hostInfo?.buildNumber) {
     notes.push(`Host build number: ${hostInfo.buildNumber}`);
@@ -260,9 +356,9 @@ export function getCapabilityDescriptions(caps: PremiereCapabilities): { label: 
   return [
     { label: "Public Timeline Editor (25.6+)", state: caps.canUsePublicTimelineEditor ? "supported" : "unsupported", detail: "SequenceEditor.getEditor + createOverwriteItemAction/createRemoveItemsAction" },
     { label: "Sequence GUID (25.6+)", state: caps.canReadSequenceGuid ? "supported" : "limited", detail: "Sequence.guid (feature-detected at runtime)" },
-    { label: "Sequence Frame Rate (26.2+)", state: caps.frameRateStatus, detail: caps.canGetSequenceFrameRate ? "SequenceSettings.getVideoFrameRate()" : "Falls back to Sequence.getTimebase()" },
+    { label: "Sequence Frame Rate (26.2+)", state: caps.frameRateStatus, detail: caps.canGetSequenceFrameRate ? "SequenceSettings.getVideoFrameRate()" : "Uses Sequence.getTimebase()" },
     { label: "Transactions (25.6+)", state: caps.canExecuteTransactions ? "supported" : "unsupported", detail: "project.executeTransaction / lockedAccess" },
     { label: "Project Item Point Actions (25.6+)", state: caps.canSetProjectItemPoints ? "supported" : "unsupported", detail: "ProjectItem.createSetInPoint/OutAction/InOutPointsAction" },
-    { label: "Native Transcript Insertion", state: caps.hasNativeTranscriptInsertion ? "supported" : "limited", detail: "Transcript.createImportTextSegmentsAction (present in this build)" },
+    { label: "Native Transcript Insertion", state: caps.hasNativeTranscriptInsertion ? "supported" : "limited", detail: "Transcript.createImportTextSegmentsAction (feature-detected)" },
   ];
 }

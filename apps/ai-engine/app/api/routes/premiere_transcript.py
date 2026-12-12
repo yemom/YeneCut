@@ -1,12 +1,10 @@
 from __future__ import annotations
 
-import uuid
-from typing import Any
+from fastapi import APIRouter, Depends
 
 from app.core.security import verify_token
 from app.engines.subtitles.canonical_pipeline import CanonicalTranscript
 from app.schemas.models import TranscriptSegment, TranscriptWord
-from fastapi import APIRouter, Depends
 
 router = APIRouter(dependencies=[Depends(verify_token)])
 

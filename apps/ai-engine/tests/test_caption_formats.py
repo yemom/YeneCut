@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import pytest
-
 from app.engines.subtitles.ass_generator import generate_ass
-from app.engines.subtitles.segmenter import segment_transcript, _split_text_into_lines
+from app.engines.subtitles.segmenter import _split_text_into_lines, segment_transcript
 from app.engines.subtitles.srt_generator import format_srt_time, generate_srt
 from app.engines.subtitles.timestamp_aligner import align_timestamps
 from app.engines.subtitles.vtt_generator import generate_vtt

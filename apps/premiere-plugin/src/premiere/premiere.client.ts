@@ -34,6 +34,8 @@ export interface ClipInfo {
   isAdjustmentLayer?: boolean;
 }
 
+import { getSequenceFrameRate as resolveSequenceTimecode } from "./timebase";
+
 declare const require: (id: string) => any;
 
 function getPremiere(): any | null {
@@ -67,15 +69,23 @@ export async function getActiveSequence(project: any): Promise<any | null> {
   }
 }
 
-export async function getSequenceFrameRate(sequence: any): Promise<string | null> {
+export async function getSequenceFrameRate(sequence: unknown): Promise<string | null> {
   if (!sequence) return null;
   try {
-    const settings = await sequence.getSettings();
-    const frameRate = settings.getVideoFrameRate();
-    return String(frameRate.value);
+    const info = await resolveSequenceTimecode(sequence);
+    // Keep full precision: 30000/1001 fps must not become 29.97 before frame
+    // alignment. Display formatting is a UI concern (see formatFrameRate).
+    return String(info.frameRate);
   } catch {
     return null;
   }
+}
+
+/** Formats a frame rate for display only. Never use the rounded value for math. */
+export function formatFrameRate(frameRate: string | number | null | undefined): string {
+  const value = typeof frameRate === "string" ? Number(frameRate) : frameRate;
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return "-";
+  return Number(value.toFixed(3)).toString();
 }
 
 /**
@@ -194,12 +204,16 @@ export async function getSelectedClips(): Promise<ClipInfo[]> {
           let speed = 1.0;
           try {
             if (item.getSpeed) speed = await item.getSpeed();
-          } catch {}
+          } catch {
+            // Optional API on older/non-retimed items; keep default 1.0
+          }
 
           let isReversed = false;
           try {
             if (item.isSpeedReversed) isReversed = (await item.isSpeedReversed()) !== 0;
-          } catch {}
+          } catch {
+            // Optional API; keep default false
+          }
 
           result.push({
             name: (await item.getName?.()) || "Audio Clip",
@@ -248,8 +262,9 @@ export function mapSourceToSequenceTime(sourceTime: number, clip: ClipInfo): num
 export function mapSilenceIntervalsToSequence(
   intervals: { start: number; end: number }[],
   clip: ClipInfo,
-  frameRate: number = 25
+  frameRate: number
 ): { start: number; end: number }[] {
+  assertValidFrameRate(frameRate);
   const mapped: { start: number; end: number }[] = [];
   for (const interval of intervals) {
     const clampedStart = Math.max(interval.start, clip.sourceInPoint);
@@ -266,41 +281,48 @@ export function mapSilenceIntervalsToSequence(
 }
 
 /**
- * Align a timestamp (in seconds) to the nearest frame boundary.
+ * Round a timestamp (in seconds) to the nearest frame boundary.
  *
- * Uses the actual sequence FrameRate rather than a hardcoded value.
- * Falls back to 25 fps if the sequence frame rate cannot be read.
- *
- * API:
- *   TickTime.createWithSeconds(s)      — premierepro.d.ts
- *   TickTime.alignToNearestFrame(fr)   — premierepro.d.ts
- *
- * This function is ONLY called after a live Premiere session is available.
- * In unit-test environments (no premierepro module) it falls back to a
- * simple round-to-millisecond so tests remain deterministic.
+ * Requires an authoritative frame rate. There is deliberately NO fallback:
+ * silently assuming 25 fps would misalign cuts on 23.976/29.97/59.94 material.
  */
-function roundToFrames(seconds: number, fps: number = 25): number {
-  // Unit test fallback (no premierepro available)
+function roundToFrames(seconds: number, fps: number): number {
+  assertValidFrameRate(fps);
   return Math.round(seconds * fps) / fps;
+}
+
+function assertValidFrameRate(fps: number): void {
+  if (!Number.isFinite(fps) || fps <= 0) {
+    throw new Error(
+      `Invalid sequence frame rate (${String(fps)}). Cannot align timeline positions without an authoritative frame rate.`
+    );
+  }
 }
 
 /**
  * Align seconds to the nearest Premiere frame boundary using the
  * real FrameRate object returned by sequence.getSettings().getVideoFrameRate().
  *
+ * Throws when the host TickTime API or the frame rate is unavailable. There is
+ * no millisecond fallback: a wrong alignment silently corrupts edit positions.
+ *
  * @param ppro        - The premierepro module object
  * @param seconds     - Timestamp in seconds
  * @param frameRate   - FrameRate from sequence.getSettings().getVideoFrameRate()
  */
 export function alignToFrame(ppro: any, seconds: number, frameRate: any): number {
-  try {
-    const tick = ppro.TickTime.createWithSeconds(seconds);
-    const aligned = tick.alignToNearestFrame(frameRate);
-    return aligned.seconds;
-  } catch {
-    // Safe fallback: round to 1 ms
-    return Math.round(seconds * 1000) / 1000;
+  if (!ppro || typeof ppro.TickTime?.createWithSeconds !== "function") {
+    throw new Error("Cannot align to frame: Premiere TickTime API is unavailable.");
   }
+  if (!frameRate) {
+    throw new Error("Cannot align to frame: sequence frame rate is unavailable.");
+  }
+  const tick = ppro.TickTime.createWithSeconds(seconds);
+  const aligned = tick.alignToNearestFrame(frameRate);
+  if (!aligned || typeof aligned.seconds !== "number" || !Number.isFinite(aligned.seconds)) {
+    throw new Error("Cannot align to frame: TickTime.alignToNearestFrame returned no valid time.");
+  }
+  return aligned.seconds;
 }
 
 /**
@@ -331,8 +353,12 @@ export async function getClipProjectItem(project: any, includeSequence = true): 
   return null;
 }
 
-export async function getSelectedProjectItem(project: any, includeSequence = true): Promise<any | null> {
-  const ppro = getPremiere();
+export async function getSelectedProjectItem(
+  project: any,
+  includeSequence = true,
+  pproOverride?: any
+): Promise<any | null> {
+  const ppro = pproOverride ?? getPremiere();
   if (!ppro || !project) return null;
   try {
     const sequence = await getActiveSequence(project);
@@ -371,9 +397,12 @@ export async function getSelectedProjectItem(project: any, includeSequence = tru
       }
     }
   } catch {
-    // Fall back to project-bin discovery
+    // Selection could not be read; do NOT substitute an arbitrary bin item.
   }
-  return getClipProjectItem(project, includeSequence);
+  // Deliberately no project-bin fallback: attaching a transcript to the first
+  // bin item when the user selected a timeline clip would target the wrong media.
+  // Project-bin workflows must go through the explicit getClipProjectItem path.
+  return null;
 }
 
 /**
@@ -404,23 +433,94 @@ export async function importTranscriptToSelectedClip(transcriptJson: string): Pr
   }
 }
 
+export interface ProjectBinSelectionResult {
+  ok: boolean;
+  mediaPath: string;
+  name: string;
+  reason: string;
+}
+
 /**
- * Fallback media path lookup if no clip is explicitly selected.
+ * Resolves media for the EXPLICIT Project Bin workflow.
+ *
+ * Prefers the user's actual Project panel selection
+ * (`ProjectItemSelection.getSelection(project)`). If nothing is selected it
+ * only auto-picks when the bin contains exactly one media item. Multiple
+ * candidates are refused rather than silently choosing the first one.
+ *
+ * `pproOverride` exists for unit tests; production callers omit it.
  */
-export async function getMediaFilePath(project: any): Promise<string | null> {
-  const ppro = getPremiere();
-  if (!ppro || !project) return null;
+export async function resolveProjectBinSelection(
+  project: any,
+  pproOverride?: any
+): Promise<ProjectBinSelectionResult> {
+  const ppro = pproOverride ?? getPremiere();
+  if (!ppro || !project) {
+    return { ok: false, mediaPath: "", name: "", reason: "Premiere Pro project is not available." };
+  }
+
   try {
-    const rootItem = await project.getRootItem();
-    const items = await rootItem.getItems();
-    for (const item of items) {
-      const clip = ppro.ClipProjectItem.cast(item);
-      if (clip && (await clip.getContentType()) === ppro.Constants.ContentType.MEDIA) {
-        return await clip.getMediaFilePath();
+    const collectMedia = async (items: any[]): Promise<{ path: string; name: string }[]> => {
+      const media: { path: string; name: string }[] = [];
+      for (const item of items || []) {
+        const clip = ppro.ClipProjectItem.cast(item);
+        if (!clip) continue;
+        if ((await clip.getContentType()) !== ppro.Constants.ContentType.MEDIA) continue;
+        const path = await clip.getMediaFilePath();
+        if (!path) continue;
+        let name = "";
+        try {
+          name = (await clip.getName()) || "";
+        } catch {
+          // Name is optional; the path is the identity used downstream.
+        }
+        media.push({ path, name });
+      }
+      return media;
+    };
+
+    if (ppro.ProjectItemSelection?.getSelection) {
+      const selection = await ppro.ProjectItemSelection.getSelection(project);
+      const selectedMedia = await collectMedia(await selection.getItems());
+      if (selectedMedia.length > 1) {
+        return {
+          ok: false,
+          mediaPath: "",
+          name: "",
+          reason: `${selectedMedia.length} media items are selected in the Project panel. Select exactly one.`,
+        };
+      }
+      if (selectedMedia.length === 1) {
+        return { ok: true, mediaPath: selectedMedia[0].path, name: selectedMedia[0].name, reason: "" };
       }
     }
-  } catch {
-    return null;
+
+    const rootItem = await project.getRootItem();
+    const binMedia = await collectMedia(await rootItem.getItems());
+    if (binMedia.length === 1) {
+      return { ok: true, mediaPath: binMedia[0].path, name: binMedia[0].name, reason: "" };
+    }
+    if (binMedia.length === 0) {
+      return { ok: false, mediaPath: "", name: "", reason: "No media items found in the Project Bin." };
+    }
+    return {
+      ok: false,
+      mediaPath: "",
+      name: "",
+      reason: `The Project Bin contains ${binMedia.length} media items. Select exactly one in the Project panel first.`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      mediaPath: "",
+      name: "",
+      reason: `Could not read Project panel selection: ${err instanceof Error ? err.message : String(err)}`,
+    };
   }
-  return null;
+}
+
+/** Convenience wrapper: media path for the explicit Project Bin workflow, or null. */
+export async function getMediaFilePath(project: any): Promise<string | null> {
+  const result = await resolveProjectBinSelection(project);
+  return result.ok ? result.mediaPath : null;
 }

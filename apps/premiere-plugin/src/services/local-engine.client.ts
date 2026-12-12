@@ -73,7 +73,7 @@ export interface JobStatus {
   status: "queued" | "running" | "completed" | "failed" | "cancelled";
   progress: number;
   error?: string | null;
-  result?: any;
+  result?: Record<string, unknown>;
 }
 
 const DEFAULT_ENGINE_URL = "http://127.0.0.1:8765";

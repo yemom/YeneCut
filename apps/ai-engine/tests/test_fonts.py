@@ -6,8 +6,8 @@ os.environ.setdefault("YENECUT_ENGINE_TOKEN", "test-token")
 
 from fastapi.testclient import TestClient
 
-from app.main import app
 from app.engines.fonts import load_font_library
+from app.main import app
 
 client = TestClient(app)
 client.headers.update({"X-YeneCut-Token": "test-token"})
