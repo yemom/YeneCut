@@ -6,6 +6,8 @@ from typing import Any, Protocol
 
 import numpy as np
 
+from app.core.exceptions import EngineUnavailableError
+
 logger = logging.getLogger("yenecut.vad")
 
 
@@ -231,8 +233,13 @@ def create_vad_detector(
                 configured_provider=mode,
             )
         if mode == "silero":
-            fallback_reason = "silero_vad/torch not installed; fell back to Energy VAD"
-            logger.warning(fallback_reason)
+            # An explicit request must not silently change the detection
+            # algorithm. Only "auto" is allowed to fall back.
+            raise EngineUnavailableError(
+                "Silero VAD was requested but silero-vad/torch is not installed. "
+                "Install the optional Silero dependencies, or set "
+                "YENECUT_VAD_PROVIDER=auto (fallback allowed) or 'energy'."
+            )
         else:
             logger.info("Silero VAD not installed; using deterministic Energy VAD.")
 

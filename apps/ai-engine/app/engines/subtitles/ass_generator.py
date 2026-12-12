@@ -1,15 +1,19 @@
 from __future__ import annotations
 
+import math
+
 from app.schemas.models import CaptionSegment
 
 
 def format_ass_time(seconds: float) -> str:
-    if seconds < 0:
-        seconds = 0
-    hours = int(seconds // 3600)
-    minutes = int((seconds % 3600) // 60)
-    secs = seconds % 60
-    return f"{hours:d}:{minutes:02d}:{secs:05.2f}"
+    """Format seconds as ASS time (centisecond precision) with correct carries."""
+    if not math.isfinite(seconds) or seconds < 0:
+        seconds = 0.0
+    total_centis = int(math.floor(seconds * 100 + 0.5))  # half-up, deterministic
+    hours, remainder = divmod(total_centis, 360_000)
+    minutes, remainder = divmod(remainder, 6_000)
+    secs, centis = divmod(remainder, 100)
+    return f"{hours:d}:{minutes:02d}:{secs:02d}.{centis:02d}"
 
 
 def generate_ass(captions: list[CaptionSegment], style: dict | None = None) -> str:

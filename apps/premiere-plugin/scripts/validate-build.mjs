@@ -1,5 +1,5 @@
 // @ts-check
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync, existsSync, readdirSync, statSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -66,15 +66,34 @@ if (!existsSync(manifestPath)) {
   }
 }
 
+// 6. Production separation: E2E-only proxy targets and test credentials must
+//    never be bundled into the shipped plugin.
+const forbiddenMarkers = ["127.0.0.1:8799", "e2e-test-token", "YENECUT_E2E_TOKEN"];
+const walk = (dir) =>
+  readdirSync(dir).flatMap((entry) => {
+    const full = resolve(dir, entry);
+    return statSync(full).isDirectory() ? walk(full) : [full];
+  });
+
+for (const file of walk(distDir)) {
+  if (!/\.(js|mjs|html|css|json)$/i.test(file)) continue;
+  const content = readFileSync(file, "utf8");
+  for (const marker of forbiddenMarkers) {
+    if (content.includes(marker)) {
+      errors.push(`E2E-ONLY CONTENT in production build: "${marker}" found in ${file}`);
+    }
+  }
+}
+
 if (warnings.length > 0) {
   console.warn("Validation Warnings:");
-  warnings.forEach((w) => console.warn("  ⚠", w));
+  warnings.forEach((w) => console.warn("  WARN", w));
 }
 
 if (errors.length > 0) {
   console.error("Build validation FAILED:");
-  errors.forEach((e) => console.error("  ✗", e));
+  errors.forEach((e) => console.error("  ERROR", e));
   process.exit(1);
 } else {
-  console.log("✓ Build validation passed. dist/ is UXP-ready and contains all referenced assets.");
+  console.log("OK: Build validation passed. dist/ is UXP-ready and contains all referenced assets.");
 }

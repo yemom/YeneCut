@@ -2,9 +2,15 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends
 
+from app.core.exceptions import ValidationError
 from app.core.security import verify_token
 from app.engines.subtitles.canonical_pipeline import CanonicalTranscript
-from app.schemas.models import TranscriptSegment, TranscriptWord
+from app.schemas.models import (
+    PremiereTranscriptCaptionInput,
+    PremiereTranscriptRequest,
+    TranscriptSegment,
+    TranscriptWord,
+)
 
 router = APIRouter(dependencies=[Depends(verify_token)])
 
@@ -36,7 +42,7 @@ def normalize_language_code(code: str | None) -> str:
     return LANGUAGE_MAP.get(normalized, code.strip())
 
 
-def _build_words(caption: dict, start: float, end: float) -> list[TranscriptWord]:
+def _build_words(caption: PremiereTranscriptCaptionInput, start: float, end: float) -> list[TranscriptWord]:
     """Build word-level entries for a caption.
 
     Rules (strict — no fabricated data):
@@ -57,22 +63,22 @@ def _build_words(caption: dict, start: float, end: float) -> list[TranscriptWord
         List of ``TranscriptWord`` objects with real timings, or an empty list
         when the ASR engine did not supply word-level data.
     """
-    words_input = caption.get("words", [])
+    words_input = caption.words
     if not words_input:
         # No word-level data from the ASR engine — do NOT invent timestamps.
         return []
 
     words: list[TranscriptWord] = []
     for w in words_input:
-        w_start = float(w.get("start", start))
-        w_end = float(w.get("end", end))
+        w_start = float(w.start) if w.start is not None else start
+        w_end = float(w.end) if w.end is not None else end
         # Preserve real ASR confidence; never fabricate a value.
-        confidence = float(w["confidence"]) if w.get("confidence") is not None else None
+        confidence = float(w.confidence) if w.confidence is not None else None
         words.append(
             TranscriptWord(
                 start=w_start,
                 end=w_end,
-                text=str(w.get("text", "")).strip(),
+                text=w.text.strip(),
                 confidence=confidence,
             )
         )
@@ -80,15 +86,18 @@ def _build_words(caption: dict, start: float, end: float) -> list[TranscriptWord
 
 
 @router.post("/captions/premiere-transcript")
-def premiere_transcript(payload: dict) -> dict[str, str]:
-    captions = payload.get("captions", [])
-    language = normalize_language_code(payload.get("language"))
+def premiere_transcript(request: PremiereTranscriptRequest) -> dict[str, str]:
+    language = normalize_language_code(request.language)
 
     segments: list[TranscriptSegment] = []
-    for caption in captions:
-        start = float(caption.get("start", 0.0))
-        end = float(caption.get("end", 0.0))
-        text = str(caption.get("text", "")).replace("\n", " ").strip()
+    for caption in request.captions:
+        start = caption.start
+        end = caption.end
+        if end < start:
+            raise ValidationError(
+                f"Caption end ({end}) precedes start ({start}); refusing to build an invalid transcript"
+            )
+        text = caption.text.replace("\n", " ").strip()
         segments.append(
             TranscriptSegment(
                 start=start,

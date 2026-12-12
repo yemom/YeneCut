@@ -87,7 +87,7 @@ def test_health_endpoint_responds_while_blocking_job_runs():
 
     async def scenario() -> float:
         transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
             job = jobs_module.job_manager.create("silence")
 
             def slow_blocking(_job):
@@ -108,6 +108,64 @@ def test_health_endpoint_responds_while_blocking_job_runs():
     elapsed = asyncio.run(scenario())
     # /health must not wait for the 1s blocking job.
     assert elapsed < 0.5, f"/health was blocked for {elapsed:.3f}s"
+
+
+def _assert_endpoint_cancels_job(monkeypatch, module, worker_name: str, call_endpoint) -> None:
+    import asyncio
+
+    captured = {}
+    real_create = module.job_manager.create
+
+    def capturing_create(job_type):
+        job = real_create(job_type)
+        captured["job"] = job
+        return job
+
+    monkeypatch.setattr(module.job_manager, "create", capturing_create)
+
+    started = asyncio.Event()
+
+    async def slow_worker(job, request):
+        started.set()
+        await asyncio.sleep(3600)
+
+    monkeypatch.setattr(module, worker_name, slow_worker)
+
+    async def scenario():
+        task = asyncio.create_task(call_endpoint())
+        await started.wait()
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+    asyncio.run(scenario())
+    assert captured["job"].cancelled is True
+
+
+def test_transcription_sync_endpoint_cancels_job_on_disconnect(monkeypatch):
+    from app.api.routes import transcription as route
+    from app.schemas.models import TranscriptionRequest
+
+    _assert_endpoint_cancels_job(
+        monkeypatch,
+        route,
+        "_run_transcription",
+        lambda: route.create_transcription_job(TranscriptionRequest(source_path="dummy.wav"), sync=True),
+    )
+
+
+def test_silence_sync_endpoint_cancels_job_on_disconnect(monkeypatch):
+    from app.api.routes import silence as route
+    from app.schemas.models import SilenceDetectionRequest
+
+    _assert_endpoint_cancels_job(
+        monkeypatch,
+        route,
+        "_run_silence",
+        lambda: route.detect_silence(SilenceDetectionRequest(source_path="dummy.wav"), sync=True),
+    )
 
 
 def test_inference_concurrency_is_bounded():

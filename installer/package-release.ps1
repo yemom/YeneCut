@@ -45,7 +45,11 @@ New-Item -ItemType Directory -Path $tempStage -Force | Out-Null
 Copy-Item "$rootDir\Setup-YeneCut.bat" "$tempStage\" -Force -ErrorAction SilentlyContinue
 Copy-Item $ccxPath "$tempStage\" -Force
 Copy-Item "$rootDir\README.md" "$tempStage\" -Force
-Copy-Item "$rootDir\LICENSE" "$tempStage\" -Force -ErrorAction SilentlyContinue
+if (Test-Path "$rootDir\LICENSE") {
+    Copy-Item "$rootDir\LICENSE" "$tempStage\" -Force
+} else {
+    Write-Host "WARNING: LICENSE file is missing from the repository root; the distribution will not include a license file." -ForegroundColor Yellow
+}
 
 # Copy installer folder
 Copy-Item "$rootDir\installer" "$tempStage\installer" -Recurse -Force

@@ -160,3 +160,21 @@ def test_create_vad_detector_reports_configured_provider():
     meta = det.get_metadata()
     assert meta["provider"] == "energy"
     assert meta["configured_provider"] == "energy"
+
+
+def test_explicit_silero_request_without_dependency_fails_clearly(monkeypatch):
+    from app.core.exceptions import EngineUnavailableError
+    from app.engines.silence import vad_detector as vd
+
+    monkeypatch.setattr(vd, "_silero_available", lambda: False)
+    with pytest.raises(EngineUnavailableError, match="Silero VAD was requested"):
+        vd.create_vad_detector(vad_provider="silero")
+
+
+def test_auto_provider_falls_back_to_energy_with_truthful_metadata(monkeypatch):
+    from app.engines.silence import vad_detector as vd
+
+    monkeypatch.setattr(vd, "_silero_available", lambda: False)
+    meta = vd.create_vad_detector(vad_provider="auto").get_metadata()
+    assert meta["provider"] == "energy"
+    assert meta["configured_provider"] == "auto"

@@ -108,7 +108,7 @@ Check the boxes:
 **Goal:** Style subtitles with a Ethiopian font.
 
 1. Switch to the **Fonts** tab.
-2. Choose a font from the dropdown (e.g., **Noto Sans doctopus**, **Noto Serif doctopus**, **Abyssinica SIL**, **Ethiopic Bold Display**).
+2. Choose a font from the dropdown (e.g., **Noto Sans Ethiopic**, **Noto Serif Ethiopic**, **Abyssinica SIL**, **Ethiopic Bold Display**).
 3. Preview the sample text.
 4. Click **Validate in Premiere** — the plugin checks the font is available to the system.
 5. In Premiere, open **Essential Graphics** and apply the font — YeneCut ships style presets (see below).

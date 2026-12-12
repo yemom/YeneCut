@@ -13,11 +13,19 @@
     "typecheck:plugin": "npm --workspace apps/premiere-plugin run typecheck",
     "lint": "npm --workspace apps/premiere-plugin run lint",
     "test": "npm run test:plugin && npm run test:ai",
+    "test:e2e": "playwright test",
+    "test:e2e:chrome": "playwright test --project=chrome --headed --workers=1",
+    "test:e2e:chrome:debug": "playwright test --project=chrome --headed --workers=1 --debug",
+    "test:e2e:chrome:ui": "playwright test --project=chrome --ui",
+    "typecheck:e2e": "tsc -p e2e/tsconfig.json",
     "test:plugin": "npm --workspace apps/premiere-plugin run test",
     "test:ai": "python -m pytest apps/ai-engine/tests -q --rootdir=apps/ai-engine",
     "engine:dev": "python -m uvicorn app.main:app --app-dir apps/ai-engine --host 127.0.0.1 --port 8765 --reload"
   },
   "engines": {
     "node": "^20.19.0 || >=22.12.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.0"
   }
 }

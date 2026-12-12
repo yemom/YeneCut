@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from app.engines.subtitles.ass_generator import generate_ass
+from app.engines.subtitles.ass_generator import format_ass_time, generate_ass
 from app.engines.subtitles.segmenter import _split_text_into_lines, segment_transcript
 from app.engines.subtitles.srt_generator import format_srt_time, generate_srt
 from app.engines.subtitles.timestamp_aligner import align_timestamps
@@ -14,6 +14,23 @@ def test_format_srt_time():
     assert format_srt_time(0) == "00:00:00,000"
     assert format_srt_time(59.999) == "00:00:59,999"
     assert format_srt_time(3600 + 61.5) == "01:01:01,500"
+
+
+def test_format_srt_time_carries_at_boundaries():
+    # Rounding to milliseconds must carry into seconds/minutes/hours,
+    # never produce 60 seconds or 60 minutes.
+    assert format_srt_time(59.9996) == "00:01:00,000"
+    assert format_srt_time(3599.9996) == "01:00:00,000"
+    assert format_srt_time(0.0005) == "00:00:00,001"
+    assert format_srt_time(-5) == "00:00:00,000"
+    assert format_srt_time(float("nan")) == "00:00:00,000"
+
+
+def test_format_ass_time_carries_at_boundaries():
+    assert format_ass_time(0) == "0:00:00.00"
+    assert format_ass_time(59.999) == "0:01:00.00"
+    assert format_ass_time(3599.999) == "1:00:00.00"
+    assert format_ass_time(-1) == "0:00:00.00"
 
 
 def test_generate_srt_structure():
@@ -31,8 +48,8 @@ def test_generate_vtt_header():
 
 
 def test_generate_ass_uses_style():
-    ass = generate_ass([CaptionSegment(start=0.0, end=2.0, text="hello")], style={"font_name": "Noto Sans doctopus"})
-    assert "Noto Sans doctopus" in ass
+    ass = generate_ass([CaptionSegment(start=0.0, end=2.0, text="hello")], style={"font_name": "Noto Sans Ethiopic"})
+    assert "Noto Sans Ethiopic" in ass
     assert "Dialogue:" in ass
 
 

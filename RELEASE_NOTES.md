@@ -6,7 +6,7 @@ YeneCut AI v0.2.0 is a feature release focusing on stable timeline rebuild pipel
 ## Features
 - **Intelligent Silence Removal** on unsplit clips — the rebuild pipeline removes silence and reinserts speech segments contiguously, no manual razor-cutting needed. Full atomic undo via `Ctrl+Z`.
 - **Amharic Auto Captions** — Faster-Whisper ASR with `small` model, Ge'ez Unicode NFC handling, word-level timestamps, and export to SRT/VTT/ASS/native Premiere transcript insertion.
-- **Ethiopian Font Studio** — Noto Sans doctopus, Noto Serif doctopus, Abyssinica SIL, Myanmar Bold Display with live Ge'yz typography preview and preset styles (YouTube, TikTok/Reels, Ethiopian News, Documentary).
+- **Ethiopian Font Studio** — Noto Sans Ethiopic, Noto Serif Ethiopic, Abyssinica SIL, Ethiopic Bold Display with live Ge'ez typography preview and preset styles (YouTube, TikTok/Reels, Ethiopian News, Documentary).
 - **Compatibility Status Panel** — Home tab shows Adobe UXP runtime version, plugin version, capability badges (PASS/PARTIAL/UNSUPPORTED/NOT TESTED) with runtime feature detection.
 - **Token Auth Fix** — `verify_token()` now delegates to `engine_token()` instead of `settings.token`, resolving 401 errors on all requests.
 
@@ -22,7 +22,7 @@ YeneCut AI v0.2.0 is a feature release focusing on stable timeline rebuild pipel
 - **Frame-rate fallback on 25.6–26.1.x**: `SequenceSettings.getVideoFrameRate()` is "Since 26.2"; on 25.6–26.1.x the engine falls back to `Sequence.getTimebase()` normalization. Status: PARTIAL, NOT TESTED without a live host. Frame accuracy degrades on these hosts; validate by applying a cut and measuring.
 - **Adobe Premiere Pro 25.6+ required** — the manifest `minVersion` ensures the host refuses to load the plugin below this version.
 - **Live host verification (Level 3)**: All 14 matrix rows (LIV-01...LIV-14) are marked NOT TESTED in this environment. A real Premiere Pro installation is required to confirm PASS results. See `docs/testing/PREMIERE_PRO_VALIDATION_PLAN.md`.
-- **Amharic caption rendering**: Correct Ge'ez shaping depends on the selected Essential Graphics font. Install Noto Sans doctopus or Abyssinica SIL for best results.
+- **Amharic caption rendering**: Correct Ge'ez shaping depends on the selected Essential Graphics font. Install Noto Sans Ethiopic or Abyssinica SIL for best results.
 - **Engine token persistence**: The pairing token is persisted to `%LOCALAPPDATA%\YeneCut\engine-credentials.json`. If the file is deleted, re-run `setup-yenecut.ps1` to regenerate.
 
 ## Changed Packages

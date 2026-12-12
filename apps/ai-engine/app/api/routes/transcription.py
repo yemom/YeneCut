@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+
 from fastapi import APIRouter, Depends, Query
 
 from app.config import settings
@@ -83,7 +85,12 @@ async def create_transcription_job(
 ) -> TranscriptionResponse:
     job = job_manager.create("transcription")
     if sync:
-        result = await _run_transcription(job, request)
+        try:
+            result = await _run_transcription(job, request)
+        except asyncio.CancelledError:
+            # Client disconnected: stop chunk extraction/inference cooperatively.
+            job.cancel()
+            raise
         return TranscriptionResponse(job_id=job.job_id, progress=1.0, **result)
     job_manager.start(job, lambda j: _run_transcription(j, request))
     return TranscriptionResponse(

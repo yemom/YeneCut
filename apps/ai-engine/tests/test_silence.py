@@ -37,6 +37,11 @@ def test_health(client):
     assert response.json()["status"] == "ok"
 
 
+def test_audio_analyze_rejects_missing_source_path(client):
+    response = client.post("/api/v1/audio/analyze", json={})
+    assert response.status_code == 422, response.text
+
+
 def test_audio_analyze_runs_through_bounded_worker_pool(client, wav_file):
     from app.core.security import authorize_media_path, clear_path_authorizations
 
@@ -52,6 +57,21 @@ def test_audio_analyze_runs_through_bounded_worker_pool(client, wav_file):
         assert data["samples"] > 0
     finally:
         clear_path_authorizations()
+
+
+def test_silence_settings_out_of_range_are_rejected(client, wav_file):
+    """Invalid settings must be a 422 validation error, not silently clamped."""
+    for bad in (
+        {"sensitivity": 2.0},
+        {"min_silence_duration": -1.0},
+        {"threshold_db": 5.0},
+        {"noise_tolerance": 1.5},
+    ):
+        response = client.post(
+            "/api/v1/silence/detect?sync=true",
+            json={"source_path": str(wav_file), "settings": bad},
+        )
+        assert response.status_code == 422, (bad, response.text)
 
 
 def test_silence_detect_sync(client, wav_file):

@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from "react";
 import { SUBTITLE_PRESETS, SubtitlePreset } from "../../../../packages/typography/src/index";
-import { analyzeAudio } from "../services/local-engine.client";
 import { getCapabilityDescriptions, PLUGIN_VERSION } from "../premiere/compatibility.service";
 import { formatFrameRate } from "../premiere/premiere.client";
 import { useEngineConnection } from "./hooks/useEngineConnection";
@@ -284,8 +283,8 @@ export default function App() {
               <button onClick={() => void refreshContext()}>Refresh project</button>
               <button onClick={() => void selectFromProjectBin()}>Select Project Bin Media</button>
               <button onClick={() => void checkEngine()}>Check engine</button>
-              <button disabled={!mediaPath} onClick={() => void analyzeAudio(mediaPath).then(() => setMediaPath(mediaPath))}>
-                Analyze media
+              <button disabled={silenceBusy || !mediaPath} onClick={() => void runSilenceAnalysis()}>
+                {silenceBusy ? "Analyzing..." : "Analyze audio"}
               </button>
             </div>
             <label className="field">
@@ -486,7 +485,7 @@ export default function App() {
             </div>
             <div className="actions">
               <button disabled={fontBusy} onClick={() => void validateSelectedFont()}>
-                {fontBusy ? "Checking..." : "Validate in Premiere"}
+                {fontBusy ? "Checking..." : "Check font availability"}
               </button>
             </div>
             {fontValidation && <p className="status-message">{fontValidation}</p>}
@@ -602,9 +601,9 @@ export default function App() {
             </ol>
             <h3>3. Style with Ethiopian Fonts</h3>
             <ol className="help-steps">
-              <li>Go to <strong>Fonts</strong> and choose a font (Noto Sans doctopus, Abyssinica SIL, etc.).</li>
-              <li>Preview the sample text, then click <strong>Validate in Premiere</strong>.</li>
-              <li>In Premiere, open Essential Graphics and apply the font.</li>
+              <li>Go to <strong>Fonts</strong> and choose a font (Noto Sans Ethiopic, Abyssinica SIL, etc.).</li>
+              <li>Preview the sample text, then click <strong>Check font availability</strong> (this checks the system font registry, not Premiere's renderer).</li>
+              <li>In Premiere, open Essential Graphics and apply the font to confirm rendering.</li>
             </ol>
           </section>
         )}
@@ -635,7 +634,7 @@ export default function App() {
               <li>Intelligent silence detection &amp; removal (target-aware)</li>
               <li>Amharic &amp; English auto captions (Faster-Whisper, word timestamps)</li>
               <li>Ethiopic subtitle generation &amp; editing (SRT / VTT / ASS / Premiere insertion)</li>
-              <li>Ethiopian font registry (Noto Sans doctopus, Abyssinica SIL, …)</li>
+              <li>Ethiopian font registry (Noto Sans Ethiopic, Abyssinica SIL, …)</li>
               <li>Local-only processing — audio, transcripts, and cuts stay on your machine</li>
             </ul>
             <p>License: MIT (fonts under SIL Open Font License 1.1).</p>

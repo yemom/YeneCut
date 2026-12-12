@@ -67,6 +67,26 @@ def test_premiere_transcript_language_and_confidence():
             assert word.get("confidence") != 1.0
 
 
+def test_premiere_transcript_rejects_malformed_payloads():
+    """Malformed input must produce 4xx validation errors, never a 500."""
+    client = TestClient(app)
+    headers = {"X-YeneCut-Token": "test-token"}
+    url = "/api/v1/captions/premiere-transcript"
+
+    # Wrong type -> Pydantic 422
+    resp = client.post(url, json={"captions": [{"start": "abc", "end": 2.0, "text": "x"}]}, headers=headers)
+    assert resp.status_code == 422
+
+    # Negative timestamp -> Pydantic 422
+    resp = client.post(url, json={"captions": [{"start": -1.0, "end": 2.0, "text": "x"}]}, headers=headers)
+    assert resp.status_code == 422
+
+    # Inverted duration -> domain 400
+    resp = client.post(url, json={"captions": [{"start": 5.0, "end": 2.0, "text": "x"}]}, headers=headers)
+    assert resp.status_code == 400
+    assert resp.json()["error"] == "validation_error"
+
+
 # ─── New tests for M9 word-timing remediation ─────────────────────────────────
 
 def _post_transcript(payload: dict) -> dict:

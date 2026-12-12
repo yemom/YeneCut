@@ -9,5 +9,9 @@ Set-Location $pluginDir
 
 Write-Host "Validating UXP Distribution Artifacts..." -ForegroundColor Cyan
 node scripts/validate-build.mjs
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "Validation FAILED (exit $LASTEXITCODE)." -ForegroundColor Red
+    exit $LASTEXITCODE
+}
 
 Write-Host "Validation succeeded!" -ForegroundColor Green

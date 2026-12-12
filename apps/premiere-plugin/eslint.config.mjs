@@ -10,10 +10,14 @@ export default tseslint.config(
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
+    // Adobe's Premiere Pro API-usage rules (syntactic tier).
+    ...premierePro.configs.recommended,
+    files: ["src/**/*.{ts,tsx}"],
+  },
+  {
     files: ["src/**/*.{ts,tsx}"],
     plugins: {
       "react-hooks": reactHooks,
-      premierepro: premierePro,
     },
     languageOptions: {
       parserOptions: {

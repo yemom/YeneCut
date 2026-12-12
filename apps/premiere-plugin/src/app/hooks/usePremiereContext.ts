@@ -28,6 +28,16 @@ export function usePremiereContext() {
     }
   }, []);
 
+  /**
+   * Manual media-path edits must invalidate the timeline target: otherwise
+   * silence analyzed from file B could be mapped onto the still-selected
+   * timeline clip A using A's source in/out range.
+   */
+  const updateMediaPath = useCallback((path: string) => {
+    setMediaPath(path);
+    setSelectedClip((clip) => (clip && clip.mediaPath !== path ? null : clip));
+  }, []);
+
   const refreshContext = useCallback(async () => {
     if (!isPremiereAvailable()) {
       setProjectName("Premiere API unavailable");
@@ -97,7 +107,7 @@ export function usePremiereContext() {
     sequenceName,
     frameRate,
     mediaPath,
-    setMediaPath,
+    setMediaPath: updateMediaPath,
     selectedClip,
     selectionWarning,
     refreshContext,

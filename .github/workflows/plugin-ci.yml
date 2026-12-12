@@ -26,6 +26,9 @@ jobs:
       - name: TypeScript typecheck
         run: npm run typecheck:plugin
 
+      - name: ESLint
+        run: npm run lint
+
       - name: Build plugin and validate UXP artifacts
         run: npm run build:plugin
 

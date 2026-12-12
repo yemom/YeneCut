@@ -9,6 +9,20 @@ export default defineConfig({
   plugins: [react()],
   publicDir: "public",
   base: "./",
+  // Test/dev harness only: lets the plugin page talk to the local engine on
+  // the same origin, so browser E2E exercises the real API without adding
+  // CORS permissions to the production engine.
+  server: {
+    proxy: {
+      "/api": { target: "http://127.0.0.1:8799", changeOrigin: false },
+      "/health": { target: "http://127.0.0.1:8799", changeOrigin: false },
+    },
+  },
+  // These are provided by the UXP host at runtime, never installed from npm.
+  // Excluding them keeps Vite's dev dependency scanner from failing.
+  optimizeDeps: {
+    exclude: ["uxp", "premierepro"],
+  },
   build: {
     outDir: "dist",
     emptyOutDir: true,

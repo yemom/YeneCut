@@ -81,7 +81,9 @@ def _reconcile_overlap_text(left_text: str, right_text: str) -> str:
 
     max_k = min(len(left_tokens), len(right_tokens))
     for k in range(max_k, 0, -1):
-        if [t.lower() for t in left_tokens[-k:]] == [t.lower() for t in right_tokens[:k]]:
+        left_tail = [_normalize_word_text(t) for t in left_tokens[-k:]]
+        right_head = [_normalize_word_text(t) for t in right_tokens[:k]]
+        if left_tail == right_head and all(left_tail):
             return " ".join(left_tokens + right_tokens[k:])
 
     return " ".join(left_tokens + right_tokens)

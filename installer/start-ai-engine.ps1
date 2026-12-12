@@ -19,7 +19,7 @@ if (Test-Path $credentialFile) {
         $env:YENECUT_ENGINE_TOKEN = $cred.token
         Write-Host "Loaded pairing token from $credentialFile" -ForegroundColor Cyan
     } catch {
-        Write-Host "Warning: Could not read $credentialFile, using default development token" -ForegroundColor Yellow
+        Write-Host "Warning: Could not read $credentialFile; the engine will resolve or generate its own token." -ForegroundColor Yellow
     }
 } else {
     Write-Host "Warning: No pairing credentials found at $credentialFile. Run setup-ai-engine.ps1 first." -ForegroundColor Yellow
@@ -28,8 +28,10 @@ if (Test-Path $credentialFile) {
 Set-Location $engineDir
 
 $python = "python"
-if ((Test-Path "$engineDir\.venv\Scripts\python.exe") -and (Test-Path "$engineDir\.venv\Lib\site-packages\fastapi")) {
-    $python = "$engineDir\.venv\Scripts\python.exe"
+$venvPython = "$engineDir\.venv\Scripts\python.exe"
+if (Test-Path $venvPython) {
+    & $venvPython -c "import fastapi, uvicorn" 2>$null
+    if ($LASTEXITCODE -eq 0) { $python = $venvPython }
 }
 
 $reloadArg = if ($NoReload) { @() } else { @("--reload") }

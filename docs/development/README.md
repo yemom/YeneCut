@@ -1,7 +1,7 @@
 # YeneCut AI
 
 ## Prerequisites
-- Adobe Premiere Pro 25.1+
+- Adobe Premiere Pro 25.6+
 - UXP Developer Tool 2.2+
 - Node.js LTS
 - Python 3.11+

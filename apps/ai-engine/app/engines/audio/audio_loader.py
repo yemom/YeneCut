@@ -24,13 +24,21 @@ def load_wav(path: Path) -> AudioData:
         sample_rate, data = wavfile.read(path)
     except Exception as exc:
         raise ProcessingError(f"Could not read WAV file: {exc}") from exc
+    if sample_rate <= 0:
+        raise ProcessingError("WAV file has an invalid sample rate")
+
+    raw_dtype = data.dtype
     if data.ndim > 1:
-        data = data.mean(axis=1)
-    if data.dtype == np.int16:
+        # Downmix in floating point, but keep the original integer scale for
+        # normalization below (mean() on int data would otherwise lose it).
+        data = data.astype(np.float64).mean(axis=1)
+
+    if raw_dtype == np.int16:
         samples = data.astype(np.float32) / 32768.0
-    elif data.dtype == np.int32:
+    elif raw_dtype == np.int32:
+        # SciPy represents both 24-bit and 32-bit PCM as full-scale int32.
         samples = data.astype(np.float32) / 2147483648.0
-    elif data.dtype == np.uint8:
+    elif raw_dtype == np.uint8:
         samples = (data.astype(np.float32) - 128.0) / 128.0
     else:
         samples = data.astype(np.float32)

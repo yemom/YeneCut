@@ -8,6 +8,7 @@
     "build": "vite build && node scripts/validate-build.mjs",
     "validate": "node scripts/validate-build.mjs",
     "dev": "concurrently -k -n vite,types \"vite build --watch\" \"tsc --watch --noEmit --preserveWatchOutput\"",
+    "dev:server": "vite --host 127.0.0.1 --port 5174 --strictPort",
     "typecheck": "tsc --noEmit",
     "lint": "eslint src",
     "test": "vitest run"

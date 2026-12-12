@@ -64,7 +64,11 @@ def run_ffmpeg(args: list[str], timeout: int | None = None, cancel_event: Any = 
             stderr=subprocess.PIPE,
         )
     except FileNotFoundError as exc:
-        raise ProcessingError(f"FFmpeg executable not found: {settings.ffmpeg_path}") from exc
+        raise ProcessingError(
+            f"FFmpeg executable not found: {settings.ffmpeg_path}. "
+            "Install FFmpeg and set YENECUT_FFMPEG_PATH (or FFMPEG_PATH) to ffmpeg.exe, "
+            "or add it to PATH."
+        ) from exc
     except OSError as exc:
         raise ProcessingError(f"Failed to start FFmpeg: {exc}") from exc
 
@@ -135,7 +139,7 @@ def probe_audio_duration(source_path: Path) -> float:
         except wave.Error:
             pass
 
-    ffprobe_path = getattr(settings, "ffprobe_path", None)
+    ffprobe_path = getattr(settings, "ffprobe_path", None) or None
     if not ffprobe_path:
         ffmpeg_p = str(settings.ffmpeg_path)
         if ffmpeg_p.lower().endswith("ffmpeg.exe"):

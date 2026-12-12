@@ -112,6 +112,21 @@ def test_merge_segments_reconciles_overlap_text_without_words():
     assert merged[0].text == "hello world today is good"
 
 
+def test_merge_segments_text_reconciliation_is_punctuation_aware_without_words():
+    # The overlap word carries a comma in one chunk and none in the other.
+    seg1 = TranscriptSegment(start=0.0, end=5.0, text="hello world,", words=[])
+    seg2 = TranscriptSegment(start=4.0, end=8.0, text="world today", words=[])
+    merged = merge_segments([seg1, seg2], overlap_seconds=2.0)
+    assert merged[0].text == "hello world, today"
+
+
+def test_merge_segments_text_reconciliation_preserves_amharic_punctuation():
+    seg1 = TranscriptSegment(start=0.0, end=5.0, text="ሰላም ነው።", words=[])
+    seg2 = TranscriptSegment(start=4.0, end=8.0, text="ነው ዛሬ", words=[])
+    merged = merge_segments([seg1, seg2], overlap_seconds=2.0)
+    assert merged[0].text == "ሰላም ነው። ዛሬ"
+
+
 def test_merge_segments_no_overlap_keeps_all():
     seg1 = TranscriptSegment(start=0.0, end=2.0, text="a b", words=[])
     seg2 = TranscriptSegment(start=2.0, end=4.0, text="c d", words=[])

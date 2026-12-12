@@ -5,17 +5,23 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 
+class AudioAnalyzeRequest(BaseModel):
+    source_path: str = Field(min_length=1)
+
+
 class SilenceSettings(BaseModel):
-    threshold_db: float = -40.0
-    min_silence_duration: float = 0.5
-    min_speech_duration: float = 0.25
-    pre_speech_padding: float = 0.1
-    post_speech_padding: float = 0.1
-    noise_tolerance: float = 0.05
-    sensitivity: float = 0.5
+    threshold_db: float = Field(default=-40.0, ge=-120.0, le=0.0)
+    min_silence_duration: float = Field(default=0.5, ge=0.0, le=60.0)
+    min_speech_duration: float = Field(default=0.25, ge=0.0, le=60.0)
+    pre_speech_padding: float = Field(default=0.1, ge=0.0, le=10.0)
+    post_speech_padding: float = Field(default=0.1, ge=0.0, le=10.0)
+    noise_tolerance: float = Field(default=0.05, ge=0.0, le=1.0)
+    sensitivity: float = Field(default=0.5, ge=0.0, le=1.0)
     preserve_breathing: bool = True
     preserve_background_music: bool = True
     preserve_short_pauses: bool = True
+    # Retained for wire compatibility; it is a client display mode, not a
+    # detection parameter, and does not change engine output.
     preview_mode: bool = True
 
 
@@ -47,7 +53,7 @@ class TranscriptionRequest(BaseModel):
     device: str | None = None
     compute_type: str | None = None
     word_timestamps: bool = True
-    chunk_length_seconds: int = 300
+    chunk_length_seconds: int = Field(default=300, ge=1, le=3600)
 
 
 class TranscriptWord(BaseModel):
@@ -75,11 +81,11 @@ class TranscriptionResponse(BaseModel):
 
 class CaptionSegmentRequest(BaseModel):
     segments: list[TranscriptSegment]
-    max_chars_per_line: int = 42
-    max_lines: int = 2
-    min_duration: float = 1.0
-    max_duration: float = 6.0
-    reading_speed_cps: float = 17.0
+    max_chars_per_line: int = Field(default=42, ge=1, le=500)
+    max_lines: int = Field(default=2, ge=1, le=10)
+    min_duration: float = Field(default=1.0, ge=0.0, le=60.0)
+    max_duration: float = Field(default=6.0, ge=0.0, le=600.0)
+    reading_speed_cps: float = Field(default=17.0, gt=0.0, le=200.0)
 
 
 class CaptionSegment(BaseModel):
@@ -93,6 +99,27 @@ class CaptionExportRequest(BaseModel):
     format: Literal["srt", "vtt", "ass"] = "srt"
     output_path: str | None = None
     style: dict = Field(default_factory=dict)
+
+
+class PremiereTranscriptWordInput(BaseModel):
+    """Word as supplied by the ASR client; timings may be absent."""
+
+    start: float | None = None
+    end: float | None = None
+    text: str = ""
+    confidence: float | None = None
+
+
+class PremiereTranscriptCaptionInput(BaseModel):
+    start: float = Field(ge=0)
+    end: float = Field(ge=0)
+    text: str = ""
+    words: list[PremiereTranscriptWordInput] = Field(default_factory=list)
+
+
+class PremiereTranscriptRequest(BaseModel):
+    captions: list[PremiereTranscriptCaptionInput] = Field(default_factory=list)
+    language: str | None = None
 
 
 class FontValidationRequest(BaseModel):

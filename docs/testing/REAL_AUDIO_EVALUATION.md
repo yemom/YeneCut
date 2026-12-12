@@ -85,3 +85,70 @@ python scripts/evaluate_real_audio.py --manifest D:\EvalMedia\eval_manifest.json
 | AUD-08 | Speech at boundaries | NOT RUN | NOT RUN | NOT RUN | NOT RUN | N/A | N/A | NOT RUN | |
 | AUD-09 | Long-form speech | NOT RUN | NOT RUN | NOT RUN | NOT RUN | NOT RUN | NOT RUN | NOT RUN | |
 | AUD-10 | Music-only samples | NOT RUN | NOT RUN | NOT RUN | NOT RUN | N/A | N/A | N/A | |
+
+---
+
+## 5. ASR Accuracy Benchmark (Faster-Whisper)
+
+**Status: infrastructure implemented and unit-tested; real accuracy NOT MEASURED**
+(no licensed, human-reviewed Amharic corpus or benchmark model run was available).
+
+### 5.1 Manifest
+
+```json
+{
+  "dataset": { "name": "amharic-eval-v1", "license": "consented-local-only" },
+  "samples": [
+    {
+      "id": "AUD-01",
+      "audio_path": "D:\\EvalMedia\\clean_amharic.wav",
+      "language": "am",
+      "duration_seconds": 42.0,
+      "reference_transcript": "human-reviewed Amharic text"
+    }
+  ]
+}
+```
+
+`reference_transcript` is mandatory for accuracy scoring. Samples without it are
+still measured for timestamp validity and real-time factor, but are excluded from
+WER/CER and marked `no human-reviewed reference transcript`.
+
+### 5.2 Scoring normalization (exact rules)
+
+Implemented in `app/engines/speech/asr_evaluation.py`:
+
+1. Unicode **NFC** normalization; remove zero-width space/BOM.
+2. Collapse whitespace; case-fold (affects Latin only; Ge'ez is caseless).
+3. **WER:** split on whitespace, strip *surrounding* Latin and Ge'ez punctuation
+   (`። ፣ ፤ ፥ ፦ ፧ ፨ …`), drop empty tokens. A missing sentence-final `።` is not a word error.
+4. **CER:** compare characters with punctuation preserved and whitespace removed,
+   so punctuation mistakes count toward CER.
+5. Reference length (not hypothesis length) is the WER/CER denominator.
+6. Aggregate WER/CER are **corpus-weighted** (`total edits / total reference units`),
+   not the mean of per-sample rates.
+
+### 5.3 Execution
+
+```powershell
+cd apps/ai-engine
+python scripts/evaluate_asr.py --manifest D:\EvalMedia\asr_manifest.json --out D:\EvalMedia\asr_report.json --model small --language am
+```
+
+The report records model/configuration, hardware, dataset metadata, per-sample
+WER/CER, segment/word timestamp validity, empty-transcription rate, failure rate,
+processing time, and real-time factor. Word-timestamp accuracy is never reported
+when the model did not return genuine word timings.
+
+### 5.4 Recorded results
+
+| Field | Value |
+| :--- | :--- |
+| Model / version | NOT RUN |
+| Hardware | NOT RUN |
+| Dataset size / duration | NOT RUN |
+| WER / CER | NOT RUN |
+| Timestamp accuracy | NOT RUN |
+| Processing time / RTF | NOT RUN |
+
+Do not fill this table without a real, human-reviewed recording set.
