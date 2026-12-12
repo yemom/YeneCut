@@ -470,6 +470,28 @@ export async function verifyPlanFreshness(
       return { fresh: false, reason: "Active sequence has changed" };
     }
 
+    // Re-verify the frame rate when the host exposes timing APIs. A rate change
+    // between analysis and execution would invalidate every tick position.
+    const sequenceLike = sequence as { getTimebase?: unknown; getSettings?: unknown };
+    const canReadTiming =
+      typeof sequenceLike.getTimebase === "function" || typeof sequenceLike.getSettings === "function";
+    if (canReadTiming && Number.isFinite(plan.frameRate) && plan.frameRate > 0) {
+      try {
+        const currentTimecode = await getSequenceFrameRate(sequence);
+        if (Math.abs(currentTimecode.frameRate - plan.frameRate) > 1e-6) {
+          return {
+            fresh: false,
+            reason: `Sequence frame rate changed since analysis (${plan.frameRate} → ${currentTimecode.frameRate})`,
+          };
+        }
+      } catch (err) {
+        return {
+          fresh: false,
+          reason: `Could not re-verify sequence frame rate: ${err instanceof Error ? err.message : String(err)}`,
+        };
+      }
+    }
+
     const primary = plan.primaryItem;
     const isVideo = primary.trackType === "video";
     const track = isVideo
@@ -543,8 +565,14 @@ export async function verifyPlanFreshness(
  * @param timecodeInfo - Frame rate and ticks-per-frame from getSequenceFrameRate().
  */
 function secondsToTickTime(ppro: any, seconds: number, timecodeInfo: TimecodeInfo): any {
+  if (!Number.isFinite(seconds)) {
+    throw new Error(`Cannot convert non-finite time (${String(seconds)}) to a Premiere TickTime.`);
+  }
   const frameIndex = Math.max(0, Math.round(seconds * timecodeInfo.frameRate));
   const frameRate = ppro.FrameRate.createWithValue(timecodeInfo.frameRate);
+  // Keep the exact integer ticks-per-frame for rational NTSC rates
+  // (24000/1001, 30000/1001, 60000/1001) instead of a float-derived value.
+  frameRate.ticksPerFrame = timecodeInfo.ticksPerFrame;
   return ppro.TickTime.createWithFrameAndFrameRate(frameIndex, frameRate);
 }
 

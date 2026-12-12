@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import secrets
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -25,7 +26,13 @@ class Settings:
     vad_provider: str = os.getenv("YENECUT_VAD_PROVIDER", "auto")
     device: str = os.getenv("YENECUT_DEVICE", "cpu")
     compute_type: str = os.getenv("YENECUT_COMPUTE_TYPE", "int8")
-    ffmpeg_path: str = os.getenv("YENECUT_FFMPEG_PATH", "ffmpeg")
+    # Executable discovery precedence:
+    #   1. YENECUT_FFMPEG_PATH (explicit project setting)
+    #   2. FFMPEG_PATH (common Windows environment variable)
+    #   3. "ffmpeg" resolved through PATH
+    ffmpeg_path: str = os.getenv("YENECUT_FFMPEG_PATH") or os.getenv("FFMPEG_PATH") or "ffmpeg"
+    # Optional explicit ffprobe; derived from ffmpeg_path when empty.
+    ffprobe_path: str = os.getenv("YENECUT_FFPROBE_PATH") or os.getenv("FFPROBE_PATH") or ""
     request_timeout_seconds: int = int(os.getenv("YENECUT_REQUEST_TIMEOUT", "3600"))
     max_inference_concurrency: int = int(os.getenv("YENECUT_MAX_INFERENCE_CONCURRENCY", "1"))
 
@@ -81,6 +88,7 @@ def _write_persisted_token(token: str) -> None:
 
 
 _engine_token: str | None = None
+_engine_token_lock = threading.Lock()
 
 
 def engine_token() -> str:
@@ -96,22 +104,27 @@ def engine_token() -> str:
     the ``X-YeneCut-Token`` header on every authenticated request.
     """
     global _engine_token
-    if _engine_token is None:
-        env_token = os.getenv("YENECUT_ENGINE_TOKEN")
-        if env_token and env_token.strip():
-            _engine_token = env_token
-        else:
-            persisted = _read_persisted_token()
-            if persisted:
-                _engine_token = persisted
+    if _engine_token is not None:
+        return _engine_token
+    # verify_token() is invoked from worker threads, so first use can be
+    # concurrent. Double-checked locking guarantees one token for the process.
+    with _engine_token_lock:
+        if _engine_token is None:
+            env_token = os.getenv("YENECUT_ENGINE_TOKEN")
+            if env_token and env_token.strip():
+                _engine_token = env_token
             else:
-                _engine_token = secrets.token_urlsafe(24)
-                _write_persisted_token(_engine_token)
-                logger.info(
-                    "Generated a new local pairing token and stored it in %s "
-                    "(the token value itself is not logged).",
-                    token_file_path(),
-                )
+                persisted = _read_persisted_token()
+                if persisted:
+                    _engine_token = persisted
+                else:
+                    _engine_token = secrets.token_urlsafe(24)
+                    _write_persisted_token(_engine_token)
+                    logger.info(
+                        "Generated a new local pairing token and stored it in %s "
+                        "(the token value itself is not logged).",
+                        token_file_path(),
+                    )
     return _engine_token
 
 

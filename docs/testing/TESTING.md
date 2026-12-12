@@ -56,7 +56,10 @@ npm run build
 | **VAD, Audio & Fonts** | `test_silence.py`, `test_silence_analyzer.py`, `test_fonts.py`, `test_jobs.py` | Unit + API | Synchronous silence detection, provider metadata, sensitivity/short-pause behavior, font signature validation, job lifecycle, bounded inference |
 | **FFmpeg Safety** | `test_ffmpeg.py` | Unit | Pipe-drain (no deadlock), timeout, cancellation, missing binary, temp cleanup, chunk slicing |
 | **Chunked Whisper** | `test_whisper_chunked.py` | Unit + Mocked Model | 6-hour streaming extraction, boundary word de-duplication, extraction failure context, cancellation cleanup |
-| **Selection Identity** | `context-selection.test.ts` | Unit | Selected timeline clip used strictly; no Project Bin substitution; ambiguity rejected |
+| **Selection Identity** | `context-selection.test.ts`, `premiere.client.test.ts` | Unit | Selected timeline clip used strictly; no Project Bin substitution; ambiguity rejected; explicit Project panel selection honored |
+| **Workflow Target Binding** | `useSilenceWorkflow.test.ts`, `useCaptionWorkflow.test.ts` | Unit (React hooks) | Analysis/transcript results invalidated when the selected clip or media changes; stale async responses discarded |
+| **Caption Export** | `file-export.test.ts` | Unit | UXP save-dialog write path, user cancellation, write-failure propagation |
+| **Audio I/O** | `test_audio_loader.py` | Unit | Stereo integer downmix scaling, 24-bit normalization, float WAV pass-through, corrupt WAV rejection |
 
 ---
 
@@ -66,12 +69,15 @@ Run on **2026-12-12** (Windows, Node/npm workspace, Python 3.13.4). These are au
 
 | Command | Observed result |
 | :--- | :--- |
-| `npm run test:plugin` | **PASS** — 159 tests in 8 files |
-| `python -m pytest apps/ai-engine/tests -q --rootdir=apps/ai-engine` | **PASS** — 144 tests |
+| `npm run test:plugin` | **PASS** — 169 tests in 11 files |
+| `python -m pytest apps/ai-engine/tests -q --rootdir=apps/ai-engine` (FFmpeg configured) | **PASS** — 207 tests (10 real-media tests skip with a clear reason when FFmpeg is unavailable) |
+| `npm run test:e2e:chrome` | **PASS** — 8 Playwright tests in headed Google Chrome against the real FastAPI engine |
 | `npm test` | **PASS** — plugin suite + Python suite |
 | `npm run typecheck:plugin` | **PASS** — no TypeScript errors |
 | `npm run lint` | **PASS** — 0 errors, warnings only (Adobe host-boundary `any`) |
 | `python -m ruff check apps/ai-engine` | **PASS** |
 | `npm run build` | **PASS** — UXP build validated |
 
-**Not executed here:** live-host Premiere Pro validation (`LIV-01`…`LIV-19`, `NOT TESTED`) and human-reviewed real Amharic audio evaluation (`NOT TESTED`). Automated tests cannot establish host compatibility or Amharic accuracy.
+**Not executed here:** live-host Premiere Pro validation (`LIV-01`…`LIV-19`, **BLOCKED** — Premiere Pro is not installed; see `LIV_TRACEABILITY_MATRIX.md`), human-reviewed real Amharic ASR accuracy (`NOT TESTED` — the benchmark harness `scripts/evaluate_asr.py` is ready but no licensed, human-reviewed corpus was available), and Silero VAD (optional dependency not installed; Energy VAD used).
+
+FFmpeg 9.1 was installed via winget during this verification and the real-media extraction tests (WAV/MP3/M4A/MP4, corrupt media, no-audio stream, cancellation, timeout, long media) executed against it.

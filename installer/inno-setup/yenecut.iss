@@ -2,7 +2,7 @@
 #define MyAppName "YeneCut AI"
 #define MyAppVersion "0.2.0"
 #define MyAppPublisher "YeneCut AI Team"
-#define MyAppURL "https://github.com/yenecut/yenecut-ai"
+#define MyAppURL "https://github.com/yemom/YeneCut"
 
 [Setup]
 AppId={{5D04FA32-8D92-494E-8F86-8809AA13FE90}
@@ -49,3 +49,8 @@ Name: "{autodesktop}\YeneCut AI Setup & Diagnostics"; Filename: "{app}\Setup-Yen
 
 [Run]
 Filename: "{app}\Setup-YeneCut.bat"; Description: "Launch YeneCut AI Setup & Diagnostics"; Flags: nowait postinstall skipifsilent
+
+[UninstallDelete]
+; The plugin is installed outside {app}; remove the copied plugin trees on uninstall.
+Type: filesandordirs; Name: "{userappdata}\Adobe\UXP\Plugins\External\com.yenecut.ai"
+Type: filesandordirs; Name: "{userappdata}\Adobe\UXP\Extensions\com.yenecut.ai"

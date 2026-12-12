@@ -5,7 +5,7 @@
 - Node.js 20.19+ or 22.12+ (Node 22 LTS recommended for Vite 8)
 - Python 3.10+ (Python 3.11/3.13)
 - FFmpeg on PATH
-- Adobe Premiere Pro 25.1+
+- Adobe Premiere Pro 25.6+
 - Adobe UXP Developer Tool (UDT)
 
 ## Quick Installation

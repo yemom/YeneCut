@@ -95,14 +95,20 @@ Write-Host "`n[4/8] Node.js dependencies (npm install)" -ForegroundColor Cyan
 $packageJson = "$rootDir\package.json"
 if (Test-Path $packageJson) {
     try {
-        if ($ForceReinstall) {
-            Write-Host "      Forcing reinstall..." -ForegroundColor Cyan
-            & npm install --force 2>&1 | Out-Null
-        } else {
-            & npm install --no-audit --no-fund 2>&1 | Out-Null
+        # Always install from the repository root, regardless of the caller's cwd.
+        Push-Location $rootDir
+        try {
+            if ($ForceReinstall) {
+                Write-Host "      Forcing reinstall..." -ForegroundColor Cyan
+                & npm install --force 2>&1 | Out-Null
+            } else {
+                & npm install --no-audit --no-fund 2>&1 | Out-Null
+            }
+            if ($LASTEXITCODE -ne 0) { Fail "npm install reported exit code $LASTEXITCODE"; $failures++ }
+            else { Ok "Node.js dependencies installed" }
+        } finally {
+            Pop-Location
         }
-        if ($LASTEXITCODE -ne 0) { Fail "npm install reported exit code $LASTEXITCODE"; $failures++ }
-        else { Ok "Node.js dependencies installed" }
     } catch {
         Fail "npm install error: $($_)"
         $failures++

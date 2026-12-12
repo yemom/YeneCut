@@ -210,3 +210,30 @@ def test_api_authorization_requires_valid_token(tmp_path, monkeypatch):
     assert resp.status_code == 200
     assert resp.json()["authorized"] is True
     assert validate_source_path(str(wav), max_bytes=1024 * 1024) == wav.resolve()
+
+
+def test_api_domain_errors_map_to_meaningful_http_statuses(tmp_path, monkeypatch):
+    """Authorization/validation/missing-job errors must not surface as HTTP 500."""
+    import app.core.security as security_module
+    from app.main import app
+
+    monkeypatch.setattr(security_module, "engine_token", lambda: "handler-test-token")
+    headers = {"X-YeneCut-Token": "handler-test-token"}
+    client = TestClient(app, raise_server_exceptions=False)
+
+    wav = _write_wav(tmp_path / "not-authorized.wav")
+
+    # Unauthorized media path -> 403 security_error (not 500).
+    resp = client.post("/api/v1/audio/analyze", headers=headers, json={"source_path": str(wav)})
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["error"] == "security_error"
+
+    # Domain validation -> 400 validation_error.
+    resp = client.post("/api/v1/fonts/validate", headers=headers, json={})
+    assert resp.status_code == 400, resp.text
+    assert resp.json()["error"] == "validation_error"
+
+    # Unknown job -> 404 job_not_found.
+    resp = client.get("/api/v1/jobs/does-not-exist", headers=headers)
+    assert resp.status_code == 404, resp.text
+    assert resp.json()["error"] == "job_not_found"

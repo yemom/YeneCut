@@ -1,5 +1,7 @@
 # YeneCut AI — Comprehensive Repository Audit
 
+> **Historical record (superseded):** The current minimum supported host is Adobe Premiere Pro **25.6** (`manifest.json` `minVersion: 25.6.0`). References to 25.1 below reflect the state at the time of this audit.
+
 **Date:** 2026-11-18  
 **Repository:** https://github.com/yemom/YeneCut  
 **Product:** YeneCut AI (Ethiopian AI-powered Adobe Premiere Pro UXP plugin)  

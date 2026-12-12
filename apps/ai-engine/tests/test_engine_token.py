@@ -51,6 +51,36 @@ def test_engine_token_reuses_cached_value():
     assert engine_token() == engine_token()
 
 
+def test_engine_token_concurrent_initialization_is_consistent(monkeypatch):
+    import threading
+    import time
+
+    def slow_read() -> None:
+        time.sleep(0.05)
+        return None
+
+    written: list[str] = []
+    monkeypatch.setattr(config, "_read_persisted_token", slow_read)
+    monkeypatch.setattr(config, "_write_persisted_token", written.append)
+
+    results: list[str] = []
+    barrier = threading.Barrier(8)
+
+    def worker() -> None:
+        barrier.wait()
+        results.append(engine_token())
+
+    threads = [threading.Thread(target=worker) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert len(results) == 8
+    assert len(set(results)) == 1, "concurrent callers received different tokens"
+    assert len(written) == 1, "token was generated/persisted more than once"
+
+
 def test_engine_token_reuses_existing_persisted_file():
     token_file_path().parent.mkdir(parents=True, exist_ok=True)
     token_file_path().write_text(json.dumps({"token": "preset-token", "port": 9000}), encoding="utf-8")

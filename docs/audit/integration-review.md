@@ -1,5 +1,7 @@
 # YeneCut AI — Host Integration Review (Adobe Premiere Pro UXP)
 
+> **Historical record (superseded):** The current minimum supported host is Adobe Premiere Pro **25.6** (`manifest.json` `minVersion: 25.6.0`). References to 25.1 below reflect the state at the time of this review.
+
 **Date:** 2026-11-18  
 **Scope:** Adobe Premiere Pro UXP APIs, manifest compliance, timeline editing transactions, and host version support.
 

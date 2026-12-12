@@ -2,13 +2,19 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
-from app.engines.silence.analyzer import analyze_silence
+# Allow running as `python scripts/evaluate_real_audio.py` from any cwd.
+_ENGINE_ROOT = Path(__file__).resolve().parents[1]
+if str(_ENGINE_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ENGINE_ROOT))
 
-from app.core.security import authorize_media_path
-from app.schemas.models import SilenceSettings
+from app.config import settings  # noqa: E402
+from app.core.security import authorize_media_path  # noqa: E402
+from app.engines.silence.silence_pipeline import analyze_silence_file  # noqa: E402
+from app.schemas.models import SilenceSettings  # noqa: E402
 
 
 def _levenshtein(seq_a: list[str], seq_b: list[str]) -> int:
@@ -74,15 +80,25 @@ def compute_interval_metrics(
 
 
 def evaluate_manifest(manifest_path: Path) -> list[dict[str, Any]]:
-    entries = json.loads(manifest_path.read_text(encoding="utf-8"))
+    # utf-8-sig tolerates the BOM written by Windows PowerShell's utf8 encoder.
+    entries = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
     results: list[dict[str, Any]] = []
     for entry in entries:
         audio_path = authorize_media_path(entry["audio_path"])
-        settings = SilenceSettings(
+        silence_settings = SilenceSettings(
             threshold_db=float(entry.get("threshold_db", -35.0)),
             min_silence_duration=float(entry.get("min_silence_duration", 0.5)),
         )
-        duration, regions, meta = analyze_silence(audio_path, settings)
+        analysis = analyze_silence_file(
+            audio_path,
+            silence_settings,
+            max_bytes=settings.max_upload_bytes,
+            max_duration=settings.max_audio_duration_seconds,
+            vad_provider=settings.vad_provider,
+        )
+        duration = analysis.duration
+        regions = analysis.regions
+        meta = analysis.detector_metadata
         region_pairs = [(r.start, r.end) for r in regions]
 
         item_result: dict[str, Any] = {

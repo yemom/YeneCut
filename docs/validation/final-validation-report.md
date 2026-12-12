@@ -1,5 +1,7 @@
 # YeneCut AI — Final Validation and Acceptance Report
 
+> **Historical record (superseded):** The current minimum supported host is Adobe Premiere Pro **25.6** (`manifest.json` `minVersion: 25.6.0`). References to 25.1 below reflect the state at the time of this report.
+
 **Date:** 2026-11-18  
 **Branch:** `fix/yenecut-production-readiness`  
 **Target:** Adobe Premiere Pro (Windows 11)  

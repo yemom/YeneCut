@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   applySilenceCuts,
   clearPreviewMarkers,
@@ -12,6 +12,32 @@ import {
   SilenceRegion,
   SilenceSettings,
 } from "../../services/local-engine.client";
+
+/**
+ * Identity of the exact edit target + timing context. Analysis results are
+ * only valid for the target they were computed from.
+ */
+export function silenceTargetIdentity(
+  clip: ClipInfo | null,
+  mediaPath: string,
+  frameRate: string
+): string {
+  if (!clip) return `none|${mediaPath}|${frameRate}`;
+  return [
+    mediaPath,
+    frameRate,
+    clip.trackType,
+    clip.trackIndex,
+    clip.startInSequence,
+    clip.endInSequence,
+    clip.sourceInPoint,
+    clip.sourceOutPoint,
+    clip.speed ?? 1,
+    clip.isReversed ? 1 : 0,
+    clip.isNestedSequence ? 1 : 0,
+    clip.isAdjustmentLayer ? 1 : 0,
+  ].join("|");
+}
 
 export interface SilencePlanState {
   segments: { seqStart: number; seqEnd: number; sourceStart: number; sourceEnd: number }[];
@@ -33,6 +59,25 @@ export function useSilenceWorkflow(mediaPath: string, selectedClip: ClipInfo | n
   const [applyMessage, setApplyMessage] = useState<string>("");
   const [silencePlan, setSilencePlan] = useState<SilencePlanState | null>(null);
 
+  const targetKey = silenceTargetIdentity(selectedClip, mediaPath, frameRate);
+  const analyzedTargetRef = useRef<string | null>(null);
+
+  // Any change of clip, media path, or frame rate invalidates previous results
+  // so silence detected for Clip A can never be applied to Clip B.
+  /* eslint-disable react-hooks/set-state-in-effect -- deliberately clearing
+     analysis state when the edit target changes; otherwise silence measured on
+     one clip could be applied to another. */
+  useEffect(() => {
+    analyzedTargetRef.current = null;
+    setSilenceRegions([]);
+    setSilencePlan(null);
+    setRemovable(0);
+    setSilenceDuration(0);
+    setApplyMessage("");
+    setSilenceError("");
+  }, [targetKey]);
+  /* eslint-enable react-hooks/set-state-in-effect */
+
   const runSilenceAnalysis = useCallback(async () => {
     if (!mediaPath) {
       setSilenceError("No media path. Select a clip on the timeline first.");
@@ -42,6 +87,7 @@ export function useSilenceWorkflow(mediaPath: string, selectedClip: ClipInfo | n
     setSilenceError("");
     try {
       const result = await detectSilence(mediaPath, silenceSettings, true);
+      analyzedTargetRef.current = targetKey;
       setSilenceDuration(result.duration);
       setSilenceRegions(result.silence_regions);
       setRemovable(result.estimated_removable_duration);
@@ -81,11 +127,15 @@ export function useSilenceWorkflow(mediaPath: string, selectedClip: ClipInfo | n
     } finally {
       setSilenceBusy(false);
     }
-  }, [frameRate, mediaPath, selectedClip, silenceSettings]);
+  }, [frameRate, mediaPath, selectedClip, silenceSettings, targetKey]);
 
   const applyCuts = useCallback(async () => {
     if (!selectedClip) {
       setApplyMessage("⚠️ Please select a clip on the timeline first.");
+      return;
+    }
+    if (analyzedTargetRef.current !== targetKey) {
+      setApplyMessage("⚠️ The selected clip or its timing changed since analysis. Re-analyze before applying cuts.");
       return;
     }
     if (!confirmingApply) {
@@ -121,11 +171,15 @@ export function useSilenceWorkflow(mediaPath: string, selectedClip: ClipInfo | n
     } finally {
       setApplyBusy(false);
     }
-  }, [confirmingApply, frameRate, includeLinkedMedia, selectedClip, silenceRegions, silenceSettings.min_silence_duration]);
+  }, [confirmingApply, frameRate, includeLinkedMedia, selectedClip, silenceRegions, silenceSettings.min_silence_duration, targetKey]);
 
   const previewCuts = useCallback(async () => {
     if (!selectedClip) {
       setApplyMessage("⚠️ Please select a clip on the timeline first.");
+      return;
+    }
+    if (analyzedTargetRef.current !== targetKey) {
+      setApplyMessage("⚠️ The selected clip or its timing changed since analysis. Re-analyze before previewing.");
       return;
     }
     const parsedFps = Number(frameRate);
@@ -141,7 +195,7 @@ export function useSilenceWorkflow(mediaPath: string, selectedClip: ClipInfo | n
         ? "✅ Preview markers added to the sequence. They mark where speech segments will go. Your media clips are NOT modified. Click 'Clear Markers' to remove them anytime."
         : "⚠️ Could not add preview markers. Ensure a clip is selected and the sequence is accessible."
     );
-  }, [frameRate, includeLinkedMedia, selectedClip, silenceRegions, silenceSettings.min_silence_duration]);
+  }, [frameRate, includeLinkedMedia, selectedClip, silenceRegions, silenceSettings.min_silence_duration, targetKey]);
 
   const clearMarkers = useCallback(async () => {
     const success = await clearPreviewMarkers();

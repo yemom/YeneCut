@@ -133,4 +133,4 @@ if (Test-Path "$pluginDir\dist\manifest.json") {
 }
 Write-Host "      Stop with: .\stop-yenecut.ps1" -ForegroundColor Gray
 Write-Host "==============================================================" -ForegroundColor Cyan
-exit $(if ($healthy) { 0 } else { 0 })
+if ($healthy) { exit 0 } else { exit 1 }

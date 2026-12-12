@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { SubtitlePreset } from "../../../../../packages/typography/src/index";
 import { importTranscriptToSelectedClip } from "../../premiere/premiere.client";
 import {
@@ -8,6 +8,7 @@ import {
   segmentCaptions,
   TranscriptSegment,
 } from "../../services/local-engine.client";
+import { getUxpFileSystem, saveTextWithUxp } from "../../services/file-export";
 
 function ASSStyle(preset: SubtitlePreset): Record<string, unknown> {
   const s = preset.style;
@@ -33,6 +34,22 @@ export function useCaptionWorkflow(mediaPath: string, activePreset: SubtitlePres
   const [wordTimestampsEnabled, setWordTimestampsEnabled] = useState<boolean>(true);
   // Monotonic id so an older segmentation response cannot overwrite newer text.
   const segmentationRequestId = useRef(0);
+  // Tracks the media the current transcript belongs to; async results for a
+  // previous selection are discarded instead of being attached to a new clip.
+  const activeMediaPath = useRef(mediaPath);
+
+  /* eslint-disable react-hooks/set-state-in-effect -- deliberately clearing
+     derived state when the source media changes; otherwise captions from the
+     previous clip could be inserted into the newly selected one. */
+  useEffect(() => {
+    activeMediaPath.current = mediaPath;
+    segmentationRequestId.current += 1;
+    setTranscript([]);
+    setCaptions([]);
+    setCaptionError("");
+    setCaptionMessage("");
+  }, [mediaPath]);
+  /* eslint-enable react-hooks/set-state-in-effect */
 
   const runTranscription = useCallback(async () => {
     if (!mediaPath) {
@@ -42,6 +59,7 @@ export function useCaptionWorkflow(mediaPath: string, activePreset: SubtitlePres
     setCaptionBusy(true);
     setCaptionError("");
     setCaptionMessage("");
+    const requestedMedia = mediaPath;
     try {
       const result = await createTranscriptionJob({
         source_path: mediaPath,
@@ -50,6 +68,7 @@ export function useCaptionWorkflow(mediaPath: string, activePreset: SubtitlePres
         word_timestamps: wordTimestampsEnabled,
         sync: true,
       });
+      if (activeMediaPath.current !== requestedMedia) return;
       setTranscript(result.segments);
       const segmented = await segmentCaptions({
         segments: result.segments,
@@ -59,9 +78,11 @@ export function useCaptionWorkflow(mediaPath: string, activePreset: SubtitlePres
         max_duration: activePreset.maxDuration,
         reading_speed_cps: activePreset.readingSpeedCps,
       });
+      if (activeMediaPath.current !== requestedMedia) return;
       setCaptions(segmented.captions);
       setCaptionMessage("✅ Transcription complete. Review the transcript below and edit it.");
     } catch (error) {
+      if (activeMediaPath.current !== requestedMedia) return;
       setCaptionError(
         error instanceof Error
           ? error.message
@@ -109,11 +130,16 @@ export function useCaptionWorkflow(mediaPath: string, activePreset: SubtitlePres
     setCaptionBusy(true);
     setCaptionError("");
     setCaptionMessage("");
+    const requestedMedia = mediaPath;
     try {
       const transcriptResult = await createPremiereTranscript({
         captions: captions.map((c) => ({ start: c.start, end: c.end, text: c.text })),
         language,
       });
+      if (activeMediaPath.current !== requestedMedia) {
+        setCaptionMessage("ℹ️ Clip selection changed while preparing the transcript; nothing was inserted.");
+        return;
+      }
       const success = await importTranscriptToSelectedClip(transcriptResult.json);
       setCaptionMessage(
         success
@@ -129,7 +155,7 @@ export function useCaptionWorkflow(mediaPath: string, activePreset: SubtitlePres
     } finally {
       setCaptionBusy(false);
     }
-  }, [captions, language]);
+  }, [captions, language, mediaPath]);
 
   const exportSubtitle = useCallback(
     async (format: "srt" | "vtt" | "ass") => {
@@ -143,11 +169,24 @@ export function useCaptionWorkflow(mediaPath: string, activePreset: SubtitlePres
           format,
           style: format === "ass" ? ASSStyle(activePreset) : undefined,
         });
+        const suggestedName = `yenecut-captions.${format}`;
+        const uxpFileSystem = getUxpFileSystem();
+        if (uxpFileSystem) {
+          const saved = await saveTextWithUxp(result.content, suggestedName, uxpFileSystem);
+          setCaptionMessage(
+            saved
+              ? `✅ Exported ${captions.length} captions as ${format.toUpperCase()}.`
+              : "ℹ️ Export cancelled."
+          );
+          return;
+        }
+
+        // Non-UXP fallback (browser dev session or tests).
         const blob = new Blob([result.content], { type: "text/plain;charset=utf-8" });
         const url = URL.createObjectURL(blob);
         const anchor = document.createElement("a");
         anchor.href = url;
-        anchor.download = `yenecut-captions.${format}`;
+        anchor.download = suggestedName;
         anchor.click();
         URL.revokeObjectURL(url);
         setCaptionMessage(`✅ Exported ${captions.length} captions as ${format.toUpperCase()}.`);

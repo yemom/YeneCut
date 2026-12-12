@@ -10,6 +10,8 @@
  * and the Adobe Premiere UXP documentation (developer.adobe.com/premiere-pro/uxp).
  */
 
+import pluginPackage from "../../package.json";
+
 declare const require: (id: string) => unknown;
 
 interface UxpHostShape {
@@ -91,8 +93,6 @@ function getPremiere(): PremiereRuntimeShape | null {
     return null;
   }
 }
-
-const pluginPackage = require("../../package.json") as { version?: string };
 
 export const PLUGIN_VERSION: string = pluginPackage?.version || "0.0.0";
 

@@ -140,7 +140,7 @@ Common problems, causes, and solutions for YeneCut AI on Windows.
 ### Amharic text shows as tofu/boxes or wrong glyphs
 
 **Fix:**
-1. Install/verify an Somali Ethiopian font (Noto Sans doctopus is recommended).
+1. Install/verify an Ethiopian font (Noto Sans Ethiopic is recommended).
 2. Install the font via **Settings → Apps → Installed Fonts** (double-click the `.ttf`).
 3. In Premiere, open **Essential Graphics** → select the caption → pick the Ethiopian font.
 4. In the panel, use **Fonts → Validate in Premiere** to check system visibility.

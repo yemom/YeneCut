@@ -28,8 +28,22 @@ if (Test-Path $pidFile) {
 
 Write-Host "[2/4] Checking engine status" -ForegroundColor Cyan
 $proc = $null
+$refused = $false
 if ($enginePid) {
     $proc = Get-Process -Id $enginePid -ErrorAction SilentlyContinue
+    if ($proc) {
+        # PID reuse guard: never kill a process that is not our uvicorn engine.
+        $cmdLine = $null
+        try {
+            $cmdLine = (Get-CimInstance Win32_Process -Filter "ProcessId = $enginePid" -ErrorAction Stop).CommandLine
+        } catch { }
+        if ($cmdLine -and ($cmdLine -notmatch 'uvicorn' -or $cmdLine -notmatch 'app\.main:app')) {
+            Write-Host "      WARN: PID $enginePid is '$($proc.ProcessName)' and does not look like the YeneCut engine. Refusing to stop it." -ForegroundColor Yellow
+            Write-Host "            Command line: $cmdLine" -ForegroundColor Gray
+            $proc = $null
+            $refused = $true
+        }
+    }
     if ($proc) {
         Write-Host "      Found YeneCut engine process (PID $enginePid, name '$($proc.ProcessName)'). Stopping..." -ForegroundColor Green
         Write-Host "[3/4] Stopping engine" -ForegroundColor Cyan
@@ -46,7 +60,7 @@ if ($enginePid) {
         } catch {
             Write-Host "      WARN: Could not stop process ${enginePid}: $($_)" -ForegroundColor Yellow
         }
-    } else {
+    } elseif (-not $refused) {
         Write-Host "      PASS: Engine was not running (PID $enginePid already exited)." -ForegroundColor Green
     }
 } else {
@@ -68,8 +82,9 @@ if ($enginePid) {
     }
 }
 
-# Clean up the PID file
-if (Test-Path $pidFile) {
+# Clean up the PID file only when we actually resolved/stopped it.
+# If we refused to kill a reused PID, keep the file for the user to inspect.
+if ((Test-Path $pidFile) -and -not $refused) {
     Remove-Item $pidFile -Force -ErrorAction SilentlyContinue
 }
 Write-Host "[4/4] Cleanup" -ForegroundColor Cyan

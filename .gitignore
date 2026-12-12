@@ -94,5 +94,12 @@ pnpm-lock.yaml
 *.exe
 YeneCut-AI*
 
+# Playwright / E2E artifacts
+playwright-report/
+blob-report/
+test-results/
+.e2e-tmp/
+playwright/.cache/
+
 # OS files
 desktop.ini

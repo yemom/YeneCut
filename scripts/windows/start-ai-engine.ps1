@@ -19,7 +19,7 @@ $credentialFile = "$env:LOCALAPPDATA\YeneCut\engine-credentials.json"
 if (Test-Path $credentialFile) {
     try {
         $cred = Get-Content $credentialFile -Raw | ConvertFrom-Json
-        if ($cred.port) { $Port = [int]$cred.port }
+        if ($cred.port -and $Port -eq 8765) { $Port = [int]$cred.port }
         $env:YENECUT_ENGINE_TOKEN = $cred.token
         Write-Host "Loaded pairing token from $credentialFile" -ForegroundColor Cyan
     } catch {
@@ -36,8 +36,10 @@ if (-not (Test-Path $logsDir)) { New-Item -ItemType Directory -Path $logsDir -Fo
 Set-Location $engineDir
 
 $python = "python"
-if ((Test-Path "$engineDir\.venv\Scripts\python.exe") -and (Test-Path "$engineDir\.venv\Lib\site-packages\fastapi")) {
-    $python = "$engineDir\.venv\Scripts\python.exe"
+$venvPython = "$engineDir\.venv\Scripts\python.exe"
+if (Test-Path $venvPython) {
+    & $venvPython -c "import fastapi, uvicorn" 2>$null
+    if ($LASTEXITCODE -eq 0) { $python = $venvPython }
 }
 
 $reloadArg = if ($NoReload) { @() } else { @("--reload") }

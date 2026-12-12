@@ -35,6 +35,20 @@ jobs:
             exit 1
           fi
 
+      - name: Verify no tracked local AI state
+        run: |
+          if git ls-files | grep -E '^\.refact/'; then
+            echo "FAIL: .refact local state tracked in git index"
+            exit 1
+          fi
+
+      - name: Verify no tracked release artifacts
+        run: |
+          if git ls-files | grep -E '(^|/)(YeneCut-AI.*|.*\.(ccx|zip|exe))$'; then
+            echo "FAIL: generated release artifact tracked in git index"
+            exit 1
+          fi
+
       - name: Check for committed secrets
         run: |
           if git grep -i "yenecut-dev-token" -- ':!apps/ai-engine/app/config.py' ':!docs/' ':!README.md'; then

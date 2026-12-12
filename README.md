@@ -15,7 +15,7 @@
    - Energy-based and Silero VAD detection (Silero is used when installed and fails over to Energy).
    - **Target-aware editing:** the rebuild pipeline removes silence **only from the selected clip** (verified by `ProjectItem` identity); music, B-roll, and other tracks are untouched.
    - **Works on unsplit clips:** detected silences are collapsed out — speech segments are reinserted contiguously at shifted sequence positions. No manual razor-cutting needed.
-   - Non-destructive marker preview; one Ctrl+Z undoes everything.
+   - Non-destructive marker preview; edits are grouped in one `executeTransaction` so a single Ctrl+Z undoes them (live-host undo verification: LIV-06, NOT TESTED).
 
 2. **Amharic Auto Captions & Speech Recognition**
    - Faster-Whisper ASR (`small` by default) supporting Amharic (`am-ET`), English, and auto-detection.
@@ -24,7 +24,7 @@
    - Interactive transcript editor; export to UTF-8 `.srt` / `.vtt` / `.ass`; direct native Premiere transcript insertion.
 
 3. **Ethiopian Font Studio**
-   - Curated Open Font License (OFL) Ethiopian fonts: Noto Sans doctopus, Noto Serif doctopus, Abyssinica SIL, Myanmar Bold Display.
+   - Curated registry of Open Font License (OFL) Ethiopian fonts: Noto Sans Ethiopic, Noto Serif Ethiopic, Abyssinica SIL, Ethiopic Bold Display. Font files are not bundled; install them on your system for previews and Premiere rendering.
    - Live Ge'ez typography preview with mixed Amharic/English support.
    - Subtitle presets (YouTube, TikTok/Reels, Ethiopian News, Documentary).
 
@@ -156,4 +156,4 @@ See **[INSTALLATION.md](INSTALLATION.md)**.
 
 ## License
 
-YeneCut AI is licensed under the MIT License. Included fonts (Noto Sans Ethiopic, Abyssinica SIL) are licensed under the SIL Open Font License (OFL 1.1).
+YeneCut AI is licensed under the MIT License. The Ethiopian fonts referenced by the font registry (Noto Sans Ethiopic, Noto Serif Ethiopic, Abyssinica SIL) are licensed under the SIL Open Font License (OFL 1.1); font files are not bundled with this repository.

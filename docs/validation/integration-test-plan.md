@@ -1,5 +1,7 @@
 # Integration Test Plan
 
+> **Historical record (superseded):** The current minimum supported host is Adobe Premiere Pro **25.6** (`manifest.json` `minVersion: 25.6.0`). References to 25.1 below are superseded.
+
 ## Automated tests
 
 Python:

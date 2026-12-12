@@ -3,7 +3,7 @@ import { FontMetadata, listFonts, validateFont } from "../../services/local-engi
 
 export function useFontCatalog() {
   const [fonts, setFonts] = useState<FontMetadata[]>([]);
-  const [selectedFont, setSelectedFont] = useState<string>("Noto Sans doctopus");
+  const [selectedFont, setSelectedFont] = useState<string>("Noto Sans Ethiopic");
   const [fontValidation, setFontValidation] = useState<string>("");
   const [fontBusy, setFontBusy] = useState<boolean>(false);
 

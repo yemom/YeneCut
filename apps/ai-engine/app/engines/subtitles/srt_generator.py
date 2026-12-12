@@ -1,18 +1,18 @@
 from __future__ import annotations
 
+import math
+
 from app.schemas.models import CaptionSegment
 
 
 def format_srt_time(seconds: float) -> str:
-    if seconds < 0:
-        seconds = 0
-    hours = int(seconds // 3600)
-    minutes = int((seconds % 3600) // 60)
-    secs = int(seconds % 60)
-    millis = int(round((seconds - int(seconds)) * 1000))
-    if millis == 1000:
-        secs += 1
-        millis = 0
+    """Format seconds as SRT time, carrying correctly at every boundary."""
+    if not math.isfinite(seconds) or seconds < 0:
+        seconds = 0.0
+    total_millis = int(math.floor(seconds * 1000 + 0.5))  # half-up, deterministic
+    hours, remainder = divmod(total_millis, 3_600_000)
+    minutes, remainder = divmod(remainder, 60_000)
+    secs, millis = divmod(remainder, 1000)
     return f"{hours:02d}:{minutes:02d}:{secs:02d},{millis:03d}"
 
 

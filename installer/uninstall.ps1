@@ -31,7 +31,7 @@ foreach ($target in $targetPaths) {
             Remove-Item -Path $target -Recurse -Force
             Write-Success "Removed UXP extension from: $target"
         } catch {
-            Write-Host "  [WARN] Could not remove $target: $_" -ForegroundColor Yellow
+            Write-Host "  [WARN] Could not remove ${target}: $_" -ForegroundColor Yellow
         }
     }
 }

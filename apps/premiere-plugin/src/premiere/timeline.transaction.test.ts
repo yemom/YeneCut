@@ -56,7 +56,7 @@ describe("Timeline Freshness & Transaction Safety", () => {
     linkConfidence: "ambiguous",
     silenceRegions: [{ seqStart: 15.0, seqEnd: 20.0 }],
     frameRate: 25,
-    ticksPerFrame: 1016064000,
+    ticksPerFrame: 10160640000,
     operationCount: 1,
     createdAt: Date.now(),
   };
@@ -116,6 +116,31 @@ describe("Timeline Freshness & Transaction Safety", () => {
     const result = await verifyPlanFreshness(mockSeq, ppro, basePlan);
     expect(result.fresh).toBe(false);
     expect(result.reason).toContain("Target clip was moved, trimmed, deleted, or replaced");
+  });
+
+  it("rejects plan if the sequence frame rate changed since analysis", async () => {
+    const matchingItem = createMockTrackItem("clip-intro", 10.0, 40.0, 0.0, 30.0);
+    const mockSeq = {
+      getId: () => "seq-001",
+      getTimebase: async () => "8475667200", // 29.97 fps, but the plan was built at 25
+      getVideoTrack: vi.fn().mockResolvedValue({ getTrackItems: () => [matchingItem] }),
+    };
+
+    const result = await verifyPlanFreshness(mockSeq, { Constants: mockConstants }, basePlan);
+    expect(result.fresh).toBe(false);
+    expect(result.reason).toContain("frame rate changed");
+  });
+
+  it("accepts a plan when timeline state and frame rate are unchanged", async () => {
+    const matchingItem = createMockTrackItem("clip-intro", 10.0, 40.0, 0.0, 30.0);
+    const mockSeq = {
+      getId: () => "seq-001",
+      getTimebase: async () => "10160640000", // 25 fps, same as the plan
+      getVideoTrack: vi.fn().mockResolvedValue({ getTrackItems: () => [matchingItem] }),
+    };
+
+    const result = await verifyPlanFreshness(mockSeq, { Constants: mockConstants }, basePlan);
+    expect(result.fresh).toBe(true);
   });
 
   it("rejects plan if linked audio partner drifted or was deleted", async () => {
@@ -388,6 +413,12 @@ describe("Timeline Freshness & Transaction Safety", () => {
       expect(byFn("createOverwriteItemAction")).toHaveLength(3);
       expect(byFn("createSetInOutPointsAction")).toHaveLength(1);
       expect(harness.registeredActions).toHaveLength(11);
+
+      // Rational frame rates must carry the exact integer ticks-per-frame.
+      for (const call of byFn("createOverwriteItemAction")) {
+        const seqTick = call.args?.[1];
+        expect(seqTick?.frameRate?.ticksPerFrame).toBe(10160640000);
+      }
     });
 
     it("surfaces executeTransaction refusal accurately without reporting false success", async () => {
