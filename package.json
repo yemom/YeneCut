@@ -11,6 +11,7 @@
     "build": "npm run build:plugin",
     "build:plugin": "npm --workspace apps/premiere-plugin run build",
     "typecheck:plugin": "npm --workspace apps/premiere-plugin run typecheck",
+    "lint": "npm --workspace apps/premiere-plugin run lint",
     "test": "npm run test:plugin && npm run test:ai",
     "test:plugin": "npm --workspace apps/premiere-plugin run test",
     "test:ai": "python -m pytest apps/ai-engine/tests -q --rootdir=apps/ai-engine",

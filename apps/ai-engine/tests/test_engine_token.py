@@ -12,14 +12,12 @@ Verifies:
 from __future__ import annotations
 
 import json
-import os
-from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app import config
-from app.config import engine_token, is_token_configured, token_file_path, _read_persisted_token, _write_persisted_token
+from app.config import _read_persisted_token, _write_persisted_token, engine_token, is_token_configured, token_file_path
 from app.main import app
 
 
@@ -83,9 +81,11 @@ def test_verify_token_rejects_wrong_and_missing():
     from app.core.security import verify_token
 
     engine_token()
-    with pytest.raises(Exception):
+    from fastapi import HTTPException
+
+    with pytest.raises(HTTPException):
         verify_token("wrong-token-value")
-    with pytest.raises(Exception):
+    with pytest.raises(HTTPException):
         verify_token(None)
 
 

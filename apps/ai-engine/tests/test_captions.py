@@ -4,16 +4,17 @@ import os
 
 os.environ.setdefault("YENECUT_ENGINE_TOKEN", "test-token")
 
-from app.engines.speech.amharic_processor import normalize_amharic, correct_punctuation, detect_duplicate_words
-from app.engines.subtitles.srt_generator import generate_srt
-from app.engines.subtitles.vtt_generator import generate_vtt
+import json
+
+from fastapi.testclient import TestClient
+
+from app.engines.speech.amharic_processor import correct_punctuation, detect_duplicate_words, normalize_amharic
 from app.engines.subtitles.ass_generator import generate_ass
 from app.engines.subtitles.segmenter import segment_transcript
-from app.schemas.models import TranscriptSegment
-
-import json
-from fastapi.testclient import TestClient
+from app.engines.subtitles.srt_generator import generate_srt
+from app.engines.subtitles.vtt_generator import generate_vtt
 from app.main import app
+from app.schemas.models import TranscriptSegment
 
 
 def test_amharic_unicode_preserved():

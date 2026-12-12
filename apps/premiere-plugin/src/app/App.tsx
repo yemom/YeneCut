@@ -1,47 +1,13 @@
 import React, { useEffect, useState } from "react";
 import { SUBTITLE_PRESETS, SubtitlePreset } from "../../../../packages/typography/src/index";
-import {
-  analyzeAudio,
-  checkEngineHealth,
-  createPremiereTranscript,
-  createTranscriptionJob,
-  defaultSilenceSettings,
-  detectSilence,
-  exportCaptions,
-  getEngineBaseUrl,
-  getEngineToken,
-  listFonts,
-  segmentCaptions,
-  setEngineBaseUrl,
-  setEngineToken,
-  SilenceRegion,
-  SilenceSettings,
-  TranscriptSegment,
-  validateFont,
-} from "../services/local-engine.client";
-import {
-  applySilenceCuts,
-  previewSilenceCutsAsMarkers,
-  clearPreviewMarkers,
-  computeRebuildSegments,
-  totalSilenceRemoved,
-  ClipInfo,
-} from "../premiere/timeline.service";
-import {
-  getActiveProject,
-  getActiveSequence,
-  getSelectedClips,
-  getMediaFilePath,
-  getSequenceFrameRate,
-  importTranscriptToSelectedClip,
-  isPremiereAvailable,
-} from "../premiere/premiere.client";
-import {
-  getPremiereCompatibility,
-  PremiereCapabilities,
-  getCapabilityDescriptions,
-  PLUGIN_VERSION,
-} from "../premiere/compatibility.service";
+import { analyzeAudio } from "../services/local-engine.client";
+import { getCapabilityDescriptions, PLUGIN_VERSION } from "../premiere/compatibility.service";
+import { formatFrameRate } from "../premiere/premiere.client";
+import { useEngineConnection } from "./hooks/useEngineConnection";
+import { usePremiereContext } from "./hooks/usePremiereContext";
+import { useSilenceWorkflow } from "./hooks/useSilenceWorkflow";
+import { useCaptionWorkflow } from "./hooks/useCaptionWorkflow";
+import { useFontCatalog } from "./hooks/useFontCatalog";
 
 type Tab =
   | "home"
@@ -52,15 +18,6 @@ type Tab =
   | "settings"
   | "help"
   | "about";
-
-interface EngineHealth {
-  status: string;
-  service?: string;
-  version?: string;
-  ffmpeg_available: boolean;
-  faster_whisper_available?: boolean;
-  token_set?: boolean;
-}
 
 function formatSeconds(seconds: number, digits = 2): string {
   const s = Number.isFinite(seconds) ? Math.max(0, seconds) : 0;
@@ -83,368 +40,92 @@ function StatusDot({ state, color }: { state: string; color?: string }) {
   return <span className="status-dot" style={{ backgroundColor: c }} title={state} />;
 }
 
-function ASSStyle(preset: SubtitlePreset): Record<string, unknown> {
-  const s = preset.style;
-  return {
-    font_name: s.fontFamily,
-    font_size: s.fontSize,
-    primary_color: s.primaryColor,
-    outline_color: s.outlineColor,
-    outline_width: s.outlineWidth,
-    shadow_distance: s.shadowDistance,
-    alignment: s.alignment,
-  };
-}
-
 export default function App() {
   const [tab, setTab] = useState<Tab>("home");
-  const [compat, setCompat] = useState<PremiereCapabilities | null>(null);
-  const [engineHealth, setEngineHealth] = useState<EngineHealth>({ status: "checking", ffmpeg_available: false });
-  const [projectName, setProjectName] = useState<string>("No project");
-  const [sequenceName, setSequenceName] = useState<string>("No sequence");
-  const [frameRate, setFrameRate] = useState<string>("-");
-  const [mediaPath, setMediaPath] = useState<string>("");
-  const [selectedClip, setSelectedClip] = useState<ClipInfo | null>(null);
-  const [selectionWarning, setSelectionWarning] = useState<string>("");
-  const [engineUrl, setEngineUrl] = useState<string>(getEngineBaseUrl());
-  const [engineToken, setEngineTokenState] = useState<string>(getEngineToken());
   const [presetId, setPresetId] = useState<keyof typeof SUBTITLE_PRESETS>("youtube");
-
-  // Silence state
-  const [silenceSettings, setSilenceSettings] = useState<SilenceSettings>(defaultSilenceSettings);
-  const [includeLinkedMedia, setIncludeLinkedMedia] = useState<boolean>(false);
-  const [silenceRegions, setSilenceRegions] = useState<SilenceRegion[]>([]);
-  const [silenceDuration, setSilenceDuration] = useState<number>(0);
-  const [removable, setRemovable] = useState<number>(0);
-  const [silenceBusy, setSilenceBusy] = useState<boolean>(false);
-  const [silenceError, setSilenceError] = useState<string>("");
-  const [applyBusy, setApplyBusy] = useState<boolean>(false);
-  const [confirmingApply, setConfirmingApply] = useState<boolean>(false);
-  const [applyMessage, setApplyMessage] = useState<string>("");
-  const [silencePlan, setSilencePlan] = useState<
-    | {
-        segments: { seqStart: number; seqEnd: number; sourceStart: number; sourceEnd: number }[];
-        removedSeconds: number;
-        originalDuration: number;
-        newDuration: number;
-      }
-    | null
-  >(null);
-
-  // Caption state
-  const [language, setLanguage] = useState<string>("am");
-  const [modelSize, setModelSize] = useState<string>("small");
-  const [transcript, setTranscript] = useState<TranscriptSegment[]>([]);
-  const [captions, setCaptions] = useState<{ start: number; end: number; text: string }[]>([]);
-  const [captionBusy, setCaptionBusy] = useState<boolean>(false);
-  const [captionError, setCaptionError] = useState<string>("");
-  const [captionMessage, setCaptionMessage] = useState<string>("");
-  const [wordTimestampsEnabled, setWordTimestampsEnabled] = useState<boolean>(true);
-
-  // Font state
-  const [fonts, setFonts] = useState<any[]>([]);
-  const [selectedFont, setSelectedFont] = useState<string>("Noto Sans doctopus");
-  const [fontValidation, setFontValidation] = useState<string>("");
-  const [fontBusy, setFontBusy] = useState<boolean>(false);
 
   const activePreset: SubtitlePreset =
     SUBTITLE_PRESETS[presetId] || SUBTITLE_PRESETS.youtube;
+
+  const {
+    compat,
+    projectName,
+    sequenceName,
+    frameRate,
+    mediaPath,
+    setMediaPath,
+    selectedClip,
+    selectionWarning,
+    refreshContext,
+    selectFromProjectBin,
+    refreshCompatibility,
+  } = usePremiereContext();
+
+  const {
+    engineHealth,
+    engineUrl,
+    setEngineUrl,
+    engineToken,
+    setEngineTokenState,
+    checkEngine,
+    saveEngineSettings,
+  } = useEngineConnection();
+
+  const {
+    silenceSettings,
+    setSilenceSettings,
+    includeLinkedMedia,
+    setIncludeLinkedMedia,
+    silenceRegions,
+    silenceDuration,
+    removable,
+    silenceBusy,
+    silenceError,
+    applyBusy,
+    confirmingApply,
+    applyMessage,
+    silencePlan,
+    runSilenceAnalysis,
+    applyCuts,
+    previewCuts,
+    clearMarkers,
+    cancelConfirmApply,
+  } = useSilenceWorkflow(mediaPath, selectedClip, frameRate);
+
+  const {
+    language,
+    setLanguage,
+    modelSize,
+    setModelSize,
+    transcript,
+    captions,
+    captionBusy,
+    captionError,
+    captionMessage,
+    wordTimestampsEnabled,
+    setWordTimestampsEnabled,
+    runTranscription,
+    updateTranscriptText,
+    insertIntoPremiere,
+    exportSubtitle,
+  } = useCaptionWorkflow(mediaPath, activePreset);
+
+  const {
+    fonts,
+    selectedFont,
+    setSelectedFont,
+    fontValidation,
+    fontBusy,
+    refreshFonts,
+    validateSelectedFont,
+  } = useFontCatalog();
 
   useEffect(() => {
     void refreshContext();
     void refreshFonts();
     void checkEngine();
     void refreshCompatibility();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  async function refreshCompatibility() {
-    try {
-      setCompat(await getPremiereCompatibility());
-    } catch {
-      setCompat(null);
-    }
-  }
-
-  async function checkEngine() {
-    try {
-      const health = await checkEngineHealth();
-      setEngineHealth({ ...health, status: health.status === "ok" ? "ok" : "error" });
-    } catch {
-      setEngineHealth({ status: "error", ffmpeg_available: false });
-    }
-  }
-
-  async function refreshContext() {
-    if (!isPremiereAvailable()) {
-      setProjectName("Premiere API unavailable");
-      setSelectionWarning(
-        "⚠️ The Adobe Premiere Pro UXP API is not available. Open YeneCut AI from inside Premiere Pro (Window > UXP Plugins)."
-      );
-      return;
-    }
-    const project = await getActiveProject();
-    if (project) {
-      setProjectName(project.name || "Active project");
-      const sequence = await getActiveSequence(project);
-      if (sequence) {
-        setSequenceName(sequence.name || "Active sequence");
-        setFrameRate((await getSequenceFrameRate(sequence)) || "-");
-      } else {
-        setSequenceName("No active sequence");
-      }
-      const selectedClips = await getSelectedClips();
-      if (selectedClips.length > 1) {
-        setSelectionWarning(
-          `⚠️ ${selectedClips.length} clips are selected. YeneCut targets the primary clip: "${selectedClips[0]?.name || "unknown"}". Select one clip for best results.`
-        );
-      } else {
-        setSelectionWarning("");
-      }
-      if (selectedClips.length > 0) {
-        setSelectedClip(selectedClips[0]);
-        if (selectedClips[0].mediaPath) {
-          setMediaPath(selectedClips[0].mediaPath);
-        }
-      }
-      if (!mediaPath) {
-        const path = await getMediaFilePath(project);
-        if (path) setMediaPath(path);
-      }
-    } else {
-      setProjectName("No active project");
-    }
-  }
-
-  async function refreshFonts() {
-    try {
-      setFonts(await listFonts());
-    } catch {
-      setFonts([]);
-    }
-  }
-
-  async function runSilenceAnalysis() {
-    if (!mediaPath) {
-      setSilenceError("No media path. Select a clip on the timeline first.");
-      return;
-    }
-    setSilenceBusy(true);
-    setSilenceError("");
-    try {
-      const result = await detectSilence(mediaPath, silenceSettings, true);
-      setSilenceDuration(result.duration);
-      setSilenceRegions(result.silence_regions);
-      setRemovable(result.estimated_removable_duration);
-      const plan = selectedClip
-        ? computeRebuildSegments(selectedClip, result.silence_regions, silenceSettings.min_silence_duration)
-        : [];
-      if (plan.length > 0) {
-        setSilencePlan({
-          segments: plan.map((s) => ({ seqStart: s.seqStart, seqEnd: s.seqEnd, sourceStart: s.sourceStart, sourceEnd: s.sourceEnd })),
-          removedSeconds: totalSilenceRemoved(selectedClip as ClipInfo, result.silence_regions),
-          originalDuration: result.duration,
-          newDuration: result.duration - totalSilenceRemoved(selectedClip as ClipInfo, result.silence_regions),
-        });
-      } else {
-        setSilencePlan(null);
-      }
-    } catch (error) {
-      setSilenceError(error instanceof Error ? error.message : "Silence analysis failed");
-    } finally {
-      setSilenceBusy(false);
-    }
-  }
-
-  async function applyCuts() {
-    if (!selectedClip) {
-      setApplyMessage("⚠️ Please select a clip on the timeline first.");
-      return;
-    }
-    if (!confirmingApply) {
-      setConfirmingApply(true);
-      setApplyMessage("⚠️ Please confirm: This operation will remove detected silence from the selected clip. Click 'Confirm Apply Cuts' to proceed, or choose 'Preview as Markers' first.");
-      return;
-    }
-    setConfirmingApply(false);
-    setApplyBusy(true);
-    setApplyMessage("");
-    try {
-      const result = await applySilenceCuts(
-        silenceRegions,
-        selectedClip,
-        parseFloat(frameRate) || 25,
-        silenceSettings.min_silence_duration,
-        includeLinkedMedia
-      );
-      setApplyMessage(result.message);
-      if (result.rebuild) {
-        setSilencePlan({
-          segments: result.rebuild.speechSegments,
-          removedSeconds: result.rebuild.silenceRemovedSeconds,
-          originalDuration: result.rebuild.originalDuration,
-          newDuration: result.rebuild.newDuration,
-        });
-      }
-    } catch (error) {
-      setApplyMessage(error instanceof Error ? error.message : "Failed to apply cuts");
-    } finally {
-      setApplyBusy(false);
-    }
-  }
-
-  async function previewCuts() {
-    if (!selectedClip) {
-      setApplyMessage("⚠️ Please select a clip on the timeline first.");
-      return;
-    }
-    const success = await previewSilenceCutsAsMarkers(
-      silenceRegions,
-      selectedClip,
-      parseFloat(frameRate) || 25,
-      silenceSettings.min_silence_duration,
-      includeLinkedMedia
-    );
-    setApplyMessage(
-      success
-        ? "✅ Preview markers added to the sequence. They mark where speech segments will go. Your media clips are NOT modified. Click 'Clear Markers' to remove them anytime."
-        : "⚠️ Could not add preview markers. Ensure a clip is selected and the sequence is accessible."
-    );
-  }
-
-  async function clearMarkers() {
-    const success = await clearPreviewMarkers();
-    setApplyMessage(success ? "✅ Preview markers cleared." : "⚠️ Could not clear markers.");
-  }
-
-  async function runTranscription() {
-    if (!mediaPath) {
-      setCaptionError("⚠️ Please select a media clip first.");
-      return;
-    }
-    setCaptionBusy(true);
-    setCaptionError("");
-    setCaptionMessage("");
-    try {
-      const result = await createTranscriptionJob({
-        source_path: mediaPath,
-        language,
-        model_size: modelSize,
-        word_timestamps: wordTimestampsEnabled,
-        sync: true,
-      });
-      setTranscript(result.segments);
-      const segmented = await segmentCaptions({
-        segments: result.segments,
-        max_chars_per_line: activePreset.maxCharsPerLine,
-        max_lines: activePreset.maxLines,
-        min_duration: activePreset.minDuration,
-        max_duration: activePreset.maxDuration,
-        reading_speed_cps: activePreset.readingSpeedCps,
-      });
-      setCaptions(segmented.captions);
-      setCaptionMessage("✅ Transcription complete. Review the transcript below and edit it.");
-    } catch (error) {
-      setCaptionError(
-        error instanceof Error
-          ? error.message
-          : "Transcription failed. Check that the AI engine is running (see Settings tab), then try again."
-      );
-    } finally {
-      setCaptionBusy(false);
-    }
-  }
-
-  async function updateTranscriptText(index: number, newText: string) {
-    const nextTranscript = [...transcript];
-    nextTranscript[index] = { ...nextTranscript[index], text: newText };
-    setTranscript(nextTranscript);
-    try {
-      const segmented = await segmentCaptions({
-        segments: nextTranscript,
-        max_chars_per_line: activePreset.maxCharsPerLine,
-        max_lines: activePreset.maxLines,
-        min_duration: activePreset.minDuration,
-        max_duration: activePreset.maxDuration,
-        reading_speed_cps: activePreset.readingSpeedCps,
-      });
-      setCaptions(segmented.captions);
-    } catch {
-      setCaptions((prev) =>
-        prev.map((c) =>
-          c.start >= nextTranscript[index].start && c.end <= nextTranscript[index].end
-            ? { ...c, text: newText }
-            : c
-        )
-      );
-    }
-  }
-
-  async function insertIntoPremiere() {
-    setCaptionBusy(true);
-    setCaptionError("");
-    setCaptionMessage("");
-    try {
-      const transcriptResult = await createPremiereTranscript({
-        captions: captions.map((c) => ({ start: c.start, end: c.end, text: c.text })),
-        language,
-      });
-      const success = await importTranscriptToSelectedClip(transcriptResult.json);
-      setCaptionMessage(
-        success
-          ? "✅ Transcript inserted into the selected Premiere clip."
-          : "ℹ️ Native transcript insertion isn't available for this clip. Use 'Export SRT' and import it into the Premiere Text panel."
-      );
-    } catch (error) {
-      setCaptionError(
-        error instanceof Error
-          ? error.message
-          : "Premiere transcript insertion failed. Select an audio clip on the timeline first."
-      );
-    } finally {
-      setCaptionBusy(false);
-    }
-  }
-
-  async function validateSelectedFont() {
-    setFontBusy(true);
-    try {
-      const result = await validateFont({ family: selectedFont });
-      setFontValidation(result.message);
-    } catch (error) {
-      setFontValidation(error instanceof Error ? error.message : "Validation failed");
-    } finally {
-      setFontBusy(false);
-    }
-  }
-
-  async function exportSubtitle(format: "srt" | "vtt" | "ass") {
-    if (captions.length === 0) {
-      setCaptionError("⚠️ No captions to export yet. Transcribe first.");
-      return;
-    }
-    try {
-      const result = await exportCaptions({ captions, format, style: format === "ass" ? ASSStyle(activePreset) : undefined });
-      const blob = new Blob([result.content], { type: "text/plain;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = `yenecut-captions.${format}`;
-      anchor.click();
-      URL.revokeObjectURL(url);
-      setCaptionMessage(`✅ Exported ${captions.length} captions as ${format.toUpperCase()}.`);
-    } catch (error) {
-      setCaptionError(error instanceof Error ? error.message : "Export failed");
-    }
-  }
-
-  async function saveEngineSettings() {
-    setEngineUrl(engineUrl);
-    setEngineToken(engineToken);
-    await checkEngine();
-  }
-
-  // ── Rendering helpers ─────────────────────────────────────────────────────
+  }, [checkEngine, refreshCompatibility, refreshContext, refreshFonts]);
 
   const caps = compat;
   const hostVersion = caps?.hostVersion || "-";
@@ -575,7 +256,7 @@ export default function App() {
             <div className="card-grid">
               <div className="card"><span>Project</span><strong title={projectName}>{projectName}</strong></div>
               <div className="card"><span>Sequence</span><strong title={sequenceName}>{sequenceName}</strong></div>
-              <div className="card"><span>Frame rate</span><strong>{frameRate}</strong></div>
+              <div className="card"><span>Frame rate</span><strong>{formatFrameRate(frameRate)}</strong></div>
               <div className="card"><span>AI Engine</span>{renderEngineStatus()}</div>
               <div className="card"><span>Adobe Version</span><strong>{hostVersion}</strong></div>
               <div className="card"><span>Plugin Version</span><strong>v{PLUGIN_VERSION}</strong></div>
@@ -601,6 +282,7 @@ export default function App() {
             )}
             <div className="actions">
               <button onClick={() => void refreshContext()}>Refresh project</button>
+              <button onClick={() => void selectFromProjectBin()}>Select Project Bin Media</button>
               <button onClick={() => void checkEngine()}>Check engine</button>
               <button disabled={!mediaPath} onClick={() => void analyzeAudio(mediaPath).then(() => setMediaPath(mediaPath))}>
                 Analyze media
@@ -678,7 +360,7 @@ export default function App() {
                 {applyBusy ? "Applying..." : confirmingApply ? "Confirm Apply Cuts" : "Apply Selected Cuts"}
               </button>
               {confirmingApply && (
-                <button onClick={() => { setConfirmingApply(false); setApplyMessage(""); }}>Cancel</button>
+                <button onClick={cancelConfirmApply}>Cancel</button>
               )}
               <button disabled={silenceRegions.length === 0 || !selectedClip} onClick={() => void previewCuts()}>Preview as Markers</button>
               <button onClick={() => void clearMarkers()}>Clear Markers</button>

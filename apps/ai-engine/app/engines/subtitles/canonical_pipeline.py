@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.core.exceptions import ValidationError
-from app.schemas.models import TranscriptSegment, TranscriptWord
+from app.schemas.models import TranscriptSegment
 
 
 @dataclass

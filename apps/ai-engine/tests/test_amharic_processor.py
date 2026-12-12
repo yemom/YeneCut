@@ -25,7 +25,7 @@ def test_normalize_amharic_removes_invisible_chars():
 
 def test_normalize_amharic_uses_nfc_composition():
     # 'አ' as decomposed NFD vs NFC form — NFC should normalize.
-    nfd = "አማርኛ".encode("utf-8")
+    nfd = "አማርኛ".encode()
     text = nfd.decode("utf-8")
     assert normalize_amharic(text) == normalize_amharic("አማርኛ")
 

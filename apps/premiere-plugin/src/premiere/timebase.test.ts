@@ -11,6 +11,7 @@ import { describe, it, expect } from "vitest";
 import {
   ADOBE_TICK_CLOCK,
   deriveFrameRateFromTimebase,
+  getSequenceFrameRate,
   secondsToTicks,
   TimecodeInfo,
 } from "./timebase";
@@ -27,18 +28,20 @@ describe("deriveFrameRateFromTimebase — standard frame rates", () => {
    * ticksPerFrame = ADOBE_TICK_CLOCK / fps, rounded.
    */
   const cases: { label: string; ticksPerFrame: number; expectedFps: number }[] = [
-    // 23.976 fps (NTSC film: 24000/1001 -> 254016000000 * 1001 / 24000 = 10594617600)
-    { label: "23.976 fps", ticksPerFrame: 10_594_617_600, expectedFps: 23.976 },
+    // 23.976 fps (NTSC film: 24000/1001 -> 254016000000 * 1001 / 24000 = 10594584000)
+    { label: "23.976 fps", ticksPerFrame: 10_594_584_000, expectedFps: 24000 / 1001 },
     // 24 fps (254016000000 / 24 = 10584000000)
     { label: "24 fps", ticksPerFrame: 10_584_000_000, expectedFps: 24.0 },
     // 25 fps (PAL: 254016000000 / 25 = 10160640000)
     { label: "25 fps", ticksPerFrame: 10_160_640_000, expectedFps: 25.0 },
-    // 29.97 fps (NTSC: 30000/1001 -> 254016000000 * 1001 / 30000 = 8475694080)
-    { label: "29.97 fps", ticksPerFrame: 8_475_694_080, expectedFps: 29.97 },
+    // 29.97 fps (NTSC: 30000/1001 -> 254016000000 * 1001 / 30000 = 8475667200)
+    { label: "29.97 fps", ticksPerFrame: 8_475_667_200, expectedFps: 30000 / 1001 },
+    // 30 fps (254016000000 / 30 = 8467200000)
+    { label: "30 fps", ticksPerFrame: 8_467_200_000, expectedFps: 30.0 },
     // 50 fps (254016000000 / 50 = 5080320000)
     { label: "50 fps", ticksPerFrame: 5_080_320_000, expectedFps: 50.0 },
-    // 59.94 fps (NTSC: 60000/1001 -> 254016000000 * 1001 / 60000 = 4237847040)
-    { label: "59.94 fps", ticksPerFrame: 4_237_847_040, expectedFps: 59.94 },
+    // 59.94 fps (NTSC: 60000/1001 -> 254016000000 * 1001 / 60000 = 4237833600)
+    { label: "59.94 fps", ticksPerFrame: 4_237_833_600, expectedFps: 60000 / 1001 },
   ];
 
   for (const { label, ticksPerFrame, expectedFps } of cases) {
@@ -156,5 +159,21 @@ describe("TICK_CLOCK verification: old value was wrong", () => {
     const fpsWithWrongClock = OLD_WRONG_TICK_CLOCK / premiereTicksFor25fps;
     expect(fpsWithWrongClock).not.toBeCloseTo(25.0, 1); // demonstrates the bug
     expect(wrongFps).toBeCloseTo(25.0, 1); // only works if Premiere also used the wrong clock
+  });
+});
+
+describe("Issue 2.1 — 30 fps, invalid/zero timebase, missing sequence settings", () => {
+  it("derives 30 fps exactly from 8467200000 ticks/frame", () => {
+    const info = deriveFrameRateFromTimebase("8467200000");
+    expect(info.frameRate).toBeCloseTo(30, 5);
+    expect(info.ticksPerFrame).toBe(8467200000);
+  });
+
+  it("rejects zero, negative, non-numeric, and null/missing sequence settings without 25 fps fallback", async () => {
+    expect(() => deriveFrameRateFromTimebase("0")).toThrow(/Invalid timebase/);
+    expect(() => deriveFrameRateFromTimebase("-10160640000")).toThrow(/Invalid timebase/);
+    expect(() => deriveFrameRateFromTimebase("100abc")).toThrow(/Invalid timebase/);
+    await expect(getSequenceFrameRate(null)).rejects.toThrow(/unavailable/);
+    await expect(getSequenceFrameRate({})).rejects.toThrow(/Premiere Pro 25.6/);
   });
 });

@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import os
+
 os.environ.setdefault("YENECUT_ENGINE_TOKEN", "test-token")
 
 import pytest
+
 from app.core.exceptions import SecurityError
 from app.core.security import validate_font_path, validate_source_path
-from app.engines.subtitles.segmenter import segment_transcript, _split_text_into_lines
+from app.engines.subtitles.segmenter import _split_text_into_lines, segment_transcript
 from app.schemas.models import SilenceDetectionResponse, TranscriptSegment
 
 
@@ -176,6 +178,7 @@ def test_security_rejects_symlink_or_junction(tmp_path, monkeypatch):
 def test_security_auth_token_rejection():
     """Verify that requests without token or with wrong token receive 401."""
     from fastapi.testclient import TestClient
+
     from app.main import app
 
     client = TestClient(app)

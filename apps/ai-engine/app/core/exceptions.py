@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+
 class YeneCutError(Exception):
     """Base error for YeneCut AI engine."""
 

@@ -44,7 +44,6 @@ import {
 
 import {
   getSequenceFrameRate,
-  secondsToTicks,
   TimecodeInfo,
 } from "./timebase";
 
@@ -157,9 +156,20 @@ export interface RebuildVerificationResult {
   missingCount: number;
   duplicateCount: number;
   unexpectedCount: number;
-  found: { clipId: string; trackType: string; trackIndex: number; start: number; end: number }[];
+  wrongSourceCount: number;
+  trackMismatchCount: number;
+  found: { clipId: string; trackType: string; trackIndex: number; start: number; end: number; sourceStart?: number; sourceEnd?: number }[];
   errors: string[];
   detail: string;
+}
+
+export interface SilencePreviewPlan {
+  sequenceRegions: { start: number; end: number }[];
+  segments: RebuildSegment[];
+  removedSeconds: number;
+  originalDuration: number;
+  newDuration: number;
+  frameRate: number;
 }
 
 export interface RebuildPlan {
@@ -197,30 +207,31 @@ export interface RebuildPlan {
  *
  * Pure function: no Premiere API access.
  */
-function isCuttableSilence(
-  region: { start: number; end: number },
-  minSilenceDuration: number
-): boolean {
-  if (minSilenceDuration <= 0) return true;
-  return region.end - region.start >= minSilenceDuration - 0.0001;
-}
+const INTERVAL_EPS = 0.0001;
 
-function getCuttableSilenceRegions(
+/**
+ * Canonical interval normalization: filters non-finite intervals, clamps to
+ * [clipStart, clipEnd], drops zero/negative-length intervals, sorts, and merges
+ * overlapping or adjacent intervals into disjoint ascending spans.
+ */
+export function normalizeSilenceIntervals(
   clipStart: number,
   clipEnd: number,
-  silenceRegions: { start: number; end: number }[],
-  minSilenceDuration: number = 0
+  silenceRegions: { start: number; end: number }[]
 ): { start: number; end: number }[] {
-  const EPS = 0.0001;
-  const clamped = silenceRegions
+  if (!Number.isFinite(clipStart) || !Number.isFinite(clipEnd) || clipEnd <= clipStart + INTERVAL_EPS) {
+    return [];
+  }
+  const clamped = (silenceRegions || [])
+    .filter((r) => r && Number.isFinite(r.start) && Number.isFinite(r.end))
     .map((r) => ({ start: Math.max(r.start, clipStart), end: Math.min(r.end, clipEnd) }))
-    .filter((r) => r.end > r.start + EPS && isCuttableSilence(r, minSilenceDuration))
-    .sort((a, b) => a.start - b.start);
+    .filter((r) => r.end > r.start + INTERVAL_EPS)
+    .sort((a, b) => a.start - b.start || a.end - b.end);
 
   const merged: { start: number; end: number }[] = [];
   for (const r of clamped) {
     const prev = merged[merged.length - 1];
-    if (prev && r.start <= prev.end + EPS) {
+    if (prev && r.start <= prev.end + INTERVAL_EPS) {
       prev.end = Math.max(prev.end, r.end);
     } else {
       merged.push({ start: r.start, end: r.end });
@@ -229,24 +240,38 @@ function getCuttableSilenceRegions(
   return merged;
 }
 
+function isCuttableSilence(
+  region: { start: number; end: number },
+  minSilenceDuration: number
+): boolean {
+  if (minSilenceDuration <= 0) return true;
+  return region.end - region.start >= minSilenceDuration - INTERVAL_EPS;
+}
+
+function getCuttableSilenceRegions(
+  clipStart: number,
+  clipEnd: number,
+  silenceRegions: { start: number; end: number }[],
+  minSilenceDuration: number = 0
+): { start: number; end: number }[] {
+  return normalizeSilenceIntervals(clipStart, clipEnd, silenceRegions).filter((r) =>
+    isCuttableSilence(r, minSilenceDuration)
+  );
+}
+
 export function computeRebuildSegments(
   clip: Pick<ClipInfo, "startInSequence" | "endInSequence" | "sourceInPoint">,
   silenceRegions: { start: number; end: number }[],
   minSilenceDuration: number = 0
 ): RebuildSegment[] {
-  const EPS = 0.0001;
   const clipStart = clip.startInSequence;
   const clipEnd = clip.endInSequence;
-  if (clipEnd <= clipStart + EPS) return [];
+  if (!Number.isFinite(clipStart) || !Number.isFinite(clipEnd) || clipEnd <= clipStart + INTERVAL_EPS) return [];
 
-  const clipped = silenceRegions
-    .map((r) => ({ start: Math.max(r.start, clipStart), end: Math.min(r.end, clipEnd) }))
-    .filter((r) => r.end > r.start + EPS)
-    .sort((a, b) => a.start - b.start);
+  const normalized = normalizeSilenceIntervals(clipStart, clipEnd, silenceRegions);
+  const cuttable = normalized.filter((r) => isCuttableSilence(r, minSilenceDuration));
 
-  const cuttable = getCuttableSilenceRegions(clipStart, clipEnd, silenceRegions, minSilenceDuration);
-
-  const speech = computeSpeechSegments(clipStart, clipEnd, clipped, minSilenceDuration);
+  const speech = computeSpeechSegments(clipStart, clipEnd, normalized, minSilenceDuration);
   if (speech.length === 0) return [];
 
   const segments: RebuildSegment[] = [];
@@ -254,7 +279,7 @@ export function computeRebuildSegments(
   let removedSoFar = 0;
   for (const seg of speech) {
     // Collapse out ONLY genuinely cuttable silence regions that end at or before this segment starts.
-    while (regionIndex < cuttable.length && cuttable[regionIndex].end <= seg.seqStart + EPS) {
+    while (regionIndex < cuttable.length && cuttable[regionIndex].end <= seg.seqStart + INTERVAL_EPS) {
       removedSoFar += cuttable[regionIndex].end - cuttable[regionIndex].start;
       regionIndex++;
     }
@@ -265,7 +290,7 @@ export function computeRebuildSegments(
       sourceEnd: clip.sourceInPoint + (seg.seqEnd - clipStart),
     });
   }
-  return segments.filter((s) => s.seqEnd - s.seqStart > EPS);
+  return segments.filter((s) => s.seqEnd - s.seqStart > INTERVAL_EPS);
 }
 
 /** Total duration of all genuinely cuttable silence regions within the clip span. */
@@ -280,6 +305,35 @@ export function totalSilenceRemoved(
     silenceRegions,
     minSilenceDuration
   ).reduce((sum, r) => sum + (r.end - r.start), 0);
+}
+
+/**
+ * Canonical pure planning pipeline shared by UI preview and timeline editing:
+ *   source-domain silence regions → sequence mapping & frame alignment →
+ *   interval normalization → cuttable-region filtering → rebuild segments & duration.
+ */
+export function planSilencePreview(
+  regions: CutRegion[],
+  targetClip: ClipInfo,
+  frameRate: number,
+  minSilenceDuration: number = 0
+): SilencePreviewPlan {
+  if (!Number.isFinite(frameRate) || frameRate <= 0) {
+    throw new Error(`Invalid sequence frame rate (${frameRate}). Cannot compute silence plan.`);
+  }
+  const sequenceRegions = mapSilenceIntervalsToSequence(regions, targetClip, frameRate);
+  const segments = computeRebuildSegments(targetClip, sequenceRegions, minSilenceDuration);
+  const removedSeconds = totalSilenceRemoved(targetClip, sequenceRegions, minSilenceDuration);
+  const originalDuration = Math.max(0, targetClip.endInSequence - targetClip.startInSequence);
+  const newDuration = segments.length === 0 ? 0 : Math.max(0, originalDuration - removedSeconds);
+  return {
+    sequenceRegions,
+    segments,
+    removedSeconds,
+    originalDuration,
+    newDuration,
+    frameRate,
+  };
 }
 
 /**
@@ -299,13 +353,11 @@ export function computeSpeechSegments(
   silenceRegions: { start: number; end: number }[],
   minSilenceDuration: number = 0
 ): SpeechSegment[] {
-  const EPS = 0.0001;
-  if (clipEnd <= clipStart + EPS) return [];
+  if (!Number.isFinite(clipStart) || !Number.isFinite(clipEnd) || clipEnd <= clipStart + INTERVAL_EPS) {
+    return [];
+  }
 
-  const sorted = [...silenceRegions]
-    .map((r) => ({ start: Math.max(r.start, clipStart), end: Math.min(r.end, clipEnd) }))
-    .filter((r) => r.end > r.start + EPS)
-    .sort((a, b) => a.start - b.start);
+  const sorted = normalizeSilenceIntervals(clipStart, clipEnd, silenceRegions);
 
   const segments: SpeechSegment[] = [];
   let cursor = clipStart;
@@ -316,16 +368,16 @@ export function computeSpeechSegments(
     const cutBoundary = isCuttableSilence(region, minSilenceDuration)
       ? region.start
       : region.end;
-    if (cutBoundary > cursor + EPS) {
+    if (cutBoundary > cursor + INTERVAL_EPS) {
       segments.push({ seqStart: cursor, seqEnd: cutBoundary, sourceStart: 0, sourceEnd: 0 });
     }
     cursor = Math.max(cursor, region.end);
   }
-  if (cursor < clipEnd - EPS) {
+  if (cursor < clipEnd - INTERVAL_EPS) {
     segments.push({ seqStart: cursor, seqEnd: clipEnd, sourceStart: 0, sourceEnd: 0 });
   }
 
-  return segments.filter((s) => s.seqEnd - s.seqStart > EPS);
+  return segments.filter((s) => s.seqEnd - s.seqStart > INTERVAL_EPS);
 }
 
 /**
@@ -366,7 +418,8 @@ export async function buildRebuildPlan(
   } catch (frErr) {
     throw new Error(
       `Cannot build rebuild plan: failed to determine sequence frame rate. ` +
-      `${frErr instanceof Error ? frErr.message : String(frErr)}`
+      `${frErr instanceof Error ? frErr.message : String(frErr)}`,
+      { cause: frErr }
     );
   }
   const frameRateVal = timecodeInfo.frameRate;
@@ -480,11 +533,6 @@ export async function verifyPlanFreshness(
 }
 
 // ─── Helper: Frame-accurate tick conversion ───────────────────────────────────
-
-function secondsToFrameAlignedTick(ppro: any, seconds: number, frameRate: any): any {
-  const raw = ppro.TickTime.createWithSeconds(seconds);
-  return raw.alignToNearestFrame(frameRate);
-}
 
 /**
  * Converts seconds to a Premiere TickTime object using the corrected
@@ -796,17 +844,37 @@ export async function verifyRebuildResult(
   workItems?: RebuildWorkItem[]
 ): Promise<RebuildVerificationResult> {
   void workItems;
-  const TOLERANCE = 0.05;
-  const found: { clipId: string; trackType: string; trackIndex: number; start: number; end: number }[] = [];
+  const found: { clipId: string; trackType: string; trackIndex: number; start: number; end: number; sourceStart?: number; sourceEnd?: number }[] = [];
   const errors: string[] = [];
+
+  if (!Number.isFinite(plan.frameRate) || plan.frameRate <= 0) {
+    const msg = `Cannot verify rebuild: plan has an invalid frame rate (${String(plan.frameRate)}).`;
+    return {
+      verified: false,
+      expectedCount: plan.rebuildTargets.length,
+      matchedCount: 0,
+      missingCount: 0,
+      duplicateCount: 0,
+      unexpectedCount: 0,
+      wrongSourceCount: 0,
+      trackMismatchCount: 0,
+      found,
+      errors: [msg],
+      detail: msg,
+    };
+  }
+  // Frame-based tolerance: one and a half frames, never a display-time string.
+  const TOLERANCE = Math.max(1.5 / plan.frameRate, 0.02);
 
   if (plan.removesAll) {
     const targetItems = [plan.primaryItem, ...plan.linkedItems];
+    let trackMismatchCount = 0;
     for (const target of targetItems) {
       const track = target.trackType === "video"
         ? await sequence.getVideoTrack(target.trackIndex)
         : await sequence.getAudioTrack(target.trackIndex);
       if (!track) {
+        trackMismatchCount++;
         errors.push(`Track ${target.trackType}[${target.trackIndex}] unreadable after edit`);
         continue;
       }
@@ -830,6 +898,8 @@ export async function verifyRebuildResult(
       missingCount: 0,
       duplicateCount: 0,
       unexpectedCount: errors.length,
+      wrongSourceCount: 0,
+      trackMismatchCount,
       found,
       errors,
       detail: errors.join("; "),
@@ -845,6 +915,8 @@ export async function verifyRebuildResult(
       missingCount: 0,
       duplicateCount: 0,
       unexpectedCount: 0,
+      wrongSourceCount: 0,
+      trackMismatchCount: 0,
       found,
       errors: [msg],
       detail: msg,
@@ -855,6 +927,8 @@ export async function verifyRebuildResult(
   let missingCount = 0;
   let duplicateCount = 0;
   let unexpectedCount = 0;
+  let wrongSourceCount = 0;
+  let trackMismatchCount = 0;
 
   // Group targets by track so each track is read once.
   const targetsByTrack = new Map<string, { trackType: "video" | "audio"; trackIndex: number; targets: RebuildTarget[] }>();
@@ -875,24 +949,54 @@ export async function verifyRebuildResult(
       ? await sequence.getVideoTrack(group.trackIndex)
       : await sequence.getAudioTrack(group.trackIndex);
     if (!track) {
+      trackMismatchCount++;
       missingCount += group.targets.length;
       errors.push(`Track ${group.trackType}[${group.trackIndex}] unreadable after edit`);
       continue;
     }
 
     const rawItems = track.getTrackItems(ppro.Constants.TrackItemType.CLIP, false);
-    const trackItems: { clipId: string; start: number; end: number }[] = [];
+    const trackItems: {
+      clipId: string;
+      start: number;
+      end: number;
+      sourceStart: number | null;
+      sourceEnd: number | null;
+    }[] = [];
+
     for (const item of rawItems) {
       const cid = await getClipId(item);
       const st = await item.getStartTime();
       const et = await item.getEndTime();
-      trackItems.push({ clipId: cid ?? "", start: st.seconds, end: et.seconds });
+      let sourceStart: number | null = null;
+      let sourceEnd: number | null = null;
+      if (typeof item.getInPoint === "function" && typeof item.getOutPoint === "function") {
+        try {
+          const inPt = await item.getInPoint();
+          const outPt = await item.getOutPoint();
+          if (inPt && typeof inPt.seconds === "number" && Number.isFinite(inPt.seconds)) {
+            sourceStart = inPt.seconds;
+          }
+          if (outPt && typeof outPt.seconds === "number" && Number.isFinite(outPt.seconds)) {
+            sourceEnd = outPt.seconds;
+          }
+        } catch {
+          // Leaves sourceStart/sourceEnd null -> verification marked incomplete below
+        }
+      }
+      trackItems.push({
+        clipId: cid ?? "",
+        start: st.seconds,
+        end: et.seconds,
+        sourceStart,
+        sourceEnd,
+      });
     }
 
     const matchedIndices = new Set<number>();
 
     for (const target of group.targets) {
-      const matchingIndices: number[] = [];
+      const timelineMatches: number[] = [];
       for (let i = 0; i < trackItems.length; i++) {
         const item = trackItems[i];
         if (item.clipId !== target.clipId) continue;
@@ -900,17 +1004,52 @@ export async function verifyRebuildResult(
           Math.abs(item.start - target.expectedStart) < TOLERANCE &&
           Math.abs(item.end - target.expectedEnd) < TOLERANCE
         ) {
-          matchingIndices.push(i);
+          timelineMatches.push(i);
         }
       }
 
-      if (matchingIndices.length === 0) {
+      if (timelineMatches.length === 0) {
         missingCount++;
         errors.push(
           `Missing segment #${target.segmentIndex} for ${target.clipId} at expected ${target.expectedStart.toFixed(2)}–${target.expectedEnd.toFixed(2)}s on ${target.trackType}[${target.trackIndex}]`
         );
-      } else if (matchingIndices.length === 1) {
-        const idx = matchingIndices[0];
+        continue;
+      }
+
+      // Check source in/out points on timeline-matched items
+      const fullMatches: number[] = [];
+      const sourceMismatches: number[] = [];
+      const sourceUnavailable: number[] = [];
+
+      for (const idx of timelineMatches) {
+        const item = trackItems[idx];
+        if (item.sourceStart === null || item.sourceEnd === null) {
+          sourceUnavailable.push(idx);
+        } else if (
+          Math.abs(item.sourceStart - target.sourceStart) < TOLERANCE &&
+          Math.abs(item.sourceEnd - target.sourceEnd) < TOLERANCE
+        ) {
+          fullMatches.push(idx);
+        } else {
+          sourceMismatches.push(idx);
+        }
+      }
+
+      if (sourceUnavailable.length > 0 && fullMatches.length === 0) {
+        for (const idx of sourceUnavailable) matchedIndices.add(idx);
+        wrongSourceCount += sourceUnavailable.length;
+        errors.push(
+          `Source in/out unavailable for segment #${target.segmentIndex} on ${target.trackType}[${target.trackIndex}]; verification incomplete`
+        );
+      } else if (sourceMismatches.length > 0 && fullMatches.length === 0) {
+        for (const idx of sourceMismatches) matchedIndices.add(idx);
+        wrongSourceCount += sourceMismatches.length;
+        const bad = trackItems[sourceMismatches[0]];
+        errors.push(
+          `Incorrect source range for segment #${target.segmentIndex} (${bad.sourceStart?.toFixed(2)}–${bad.sourceEnd?.toFixed(2)}s vs expected ${target.sourceStart.toFixed(2)}–${target.sourceEnd.toFixed(2)}s) on ${target.trackType}[${target.trackIndex}]`
+        );
+      } else if (fullMatches.length === 1 && timelineMatches.length === 1) {
+        const idx = fullMatches[0];
         matchedIndices.add(idx);
         matchedCount++;
         found.push({
@@ -919,12 +1058,14 @@ export async function verifyRebuildResult(
           trackIndex: target.trackIndex,
           start: trackItems[idx].start,
           end: trackItems[idx].end,
+          sourceStart: trackItems[idx].sourceStart ?? undefined,
+          sourceEnd: trackItems[idx].sourceEnd ?? undefined,
         });
       } else {
-        for (const idx of matchingIndices) matchedIndices.add(idx);
-        duplicateCount += matchingIndices.length - 1;
+        for (const idx of timelineMatches) matchedIndices.add(idx);
+        duplicateCount += timelineMatches.length - 1;
         errors.push(
-          `Duplicate segment #${target.segmentIndex} for ${target.clipId} at ${target.expectedStart.toFixed(2)}–${target.expectedEnd.toFixed(2)}s on ${target.trackType}[${target.trackIndex}] (found ${matchingIndices.length} copies)`
+          `Duplicate segment #${target.segmentIndex} for ${target.clipId} at ${target.expectedStart.toFixed(2)}–${target.expectedEnd.toFixed(2)}s on ${target.trackType}[${target.trackIndex}] (found ${timelineMatches.length} copies)`
         );
       }
     }
@@ -963,7 +1104,9 @@ export async function verifyRebuildResult(
     matchedCount === plan.rebuildTargets.length &&
     missingCount === 0 &&
     duplicateCount === 0 &&
-    unexpectedCount === 0;
+    unexpectedCount === 0 &&
+    wrongSourceCount === 0 &&
+    trackMismatchCount === 0;
 
   return {
     verified,
@@ -972,6 +1115,8 @@ export async function verifyRebuildResult(
     missingCount,
     duplicateCount,
     unexpectedCount,
+    wrongSourceCount,
+    trackMismatchCount,
     found,
     errors,
     detail: errors.join("; "),
@@ -997,7 +1142,7 @@ export interface PremiereTimelineHostAdapter {
 export async function applySilenceCuts(
   regions: CutRegion[],
   targetClip?: ClipInfo | null,
-  frameRate: number = 25,
+  _frameRate?: number,
   minSilenceDuration: number = 0,
   allowLinkedModification: boolean = false,
   hostAdapter?: PremiereTimelineHostAdapter
@@ -1063,8 +1208,23 @@ export async function applySilenceCuts(
     };
   }
 
-  // Map source-domain silence intervals to sequence timeline coordinates
-  const sequenceRegions = mapSilenceIntervalsToSequence(regions, targetClip, frameRate);
+  // Resolve authoritative sequence frame rate — never silently fall back to 25 FPS.
+  let authoritativeTimecode: TimecodeInfo;
+  try {
+    authoritativeTimecode = await getSequenceFrameRate(sequence);
+  } catch (frErr) {
+    return {
+      success: false,
+      message:
+        `Cannot apply silence cuts: unable to determine sequence frame rate. ` +
+        `${frErr instanceof Error ? frErr.message : String(frErr)}`,
+      cutsApplied: 0,
+      noOp: false,
+    };
+  }
+
+  // Map source-domain silence intervals to sequence timeline coordinates using authoritative frame rate
+  const sequenceRegions = mapSilenceIntervalsToSequence(regions, targetClip, authoritativeTimecode.frameRate);
   if (sequenceRegions.length === 0) {
     return {
       success: false,
@@ -1282,7 +1442,7 @@ export async function applySilenceCuts(
 export async function previewSilenceCutsAsMarkers(
   regions: CutRegion[],
   targetClip?: ClipInfo | null,
-  frameRate: number = 25,
+  _frameRate?: number,
   minSilenceDuration: number = 0,
   allowLinkedModification: boolean = false
 ): Promise<boolean> {
@@ -1292,20 +1452,28 @@ export async function previewSilenceCutsAsMarkers(
   const sequence = await getActiveSequence(project);
   if (!sequence) return false;
 
-  if (targetClip) {
-    if (targetClip.isAdjustmentLayer || targetClip.isNestedSequence || targetClip.isReversed) {
-      console.warn("[YeneCut] Cannot preview silence markers on adjustment layers, nested sequences, or reversed clips.");
-      return false;
-    }
-    if (targetClip.speed !== undefined && Math.abs(targetClip.speed - 1.0) > 0.001) {
-      console.warn(`[YeneCut] Cannot preview silence markers on speed-ramped clips (${targetClip.speed}x).`);
-      return false;
-    }
+  let authoritativeTimecode: TimecodeInfo;
+  try {
+    authoritativeTimecode = await getSequenceFrameRate(sequence);
+  } catch (err) {
+    console.error("[YeneCut] Cannot preview silence markers: failed to resolve sequence frame rate.", err);
+    return false;
   }
 
-  const sequenceRegions = targetClip
-    ? mapSilenceIntervalsToSequence(regions, targetClip, frameRate)
-    : regions;
+  if (!targetClip) {
+    console.warn("[YeneCut] Cannot preview silence markers without a selected timeline clip.");
+    return false;
+  }
+  if (targetClip.isAdjustmentLayer || targetClip.isNestedSequence || targetClip.isReversed) {
+    console.warn("[YeneCut] Cannot preview silence markers on adjustment layers, nested sequences, or reversed clips.");
+    return false;
+  }
+  if (targetClip.speed !== undefined && Math.abs(targetClip.speed - 1.0) > 0.001) {
+    console.warn(`[YeneCut] Cannot preview silence markers on speed-ramped clips (${targetClip.speed}x).`);
+    return false;
+  }
+
+  const sequenceRegions = mapSilenceIntervalsToSequence(regions, targetClip, authoritativeTimecode.frameRate);
   if (sequenceRegions.length === 0) return false;
 
   try {
@@ -1325,8 +1493,9 @@ export async function previewSilenceCutsAsMarkers(
       try { return m.name === "YeneCut Preview"; } catch { return false; }
     });
 
+    let executed = false;
     project.lockedAccess(() => {
-      project.executeTransaction((compoundAction: any) => {
+      executed = project.executeTransaction((compoundAction: any) => {
         // 1. Remove previous preview markers safely without touching user markers
         existingPreviewMarkers.forEach((marker: any) => {
           if (markersOwner.createRemoveMarkerAction) {
@@ -1350,7 +1519,7 @@ export async function previewSilenceCutsAsMarkers(
         }
       }, "YeneCut: Add Silence Preview Markers");
     });
-    return true;
+    return executed;
   } catch (err) {
     console.error("[YeneCut] previewSilenceCutsAsMarkers failed:", err);
     return false;
@@ -1378,14 +1547,15 @@ export async function clearPreviewMarkers(): Promise<boolean> {
 
     if (yenecutMarkers.length === 0) return true;
 
+    let executed = false;
     project.lockedAccess(() => {
-      project.executeTransaction((compoundAction: any) => {
+      executed = project.executeTransaction((compoundAction: any) => {
         yenecutMarkers.forEach((marker: any) => {
           compoundAction.addAction(markersOwner.createRemoveMarkerAction(marker));
         });
       }, "YeneCut: Clear Preview Markers");
     });
-    return true;
+    return executed;
   } catch (err) {
     console.error("[YeneCut] clearPreviewMarkers failed:", err);
     return false;

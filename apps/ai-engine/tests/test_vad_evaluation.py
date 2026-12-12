@@ -23,11 +23,11 @@ Metrics computed per scenario:
 from __future__ import annotations
 
 import time
-import numpy as np
-import pytest
 
+import numpy as np
+
+from app.engines.silence.silence_analyzer import filter_intervals, speech_to_silence
 from app.engines.silence.vad_detector import create_vad_detector
-from app.engines.silence.silence_analyzer import speech_to_silence, filter_intervals
 
 
 def generate_tone(freq: float, duration: float, sr: int = 16000, amp: float = 0.5) -> np.ndarray:
@@ -70,7 +70,6 @@ def compute_frame_metrics(
     tp = int(np.sum(ref_mask & det_mask))
     fp = int(np.sum(~ref_mask & det_mask))
     fn = int(np.sum(ref_mask & ~det_mask))
-    tn = int(np.sum(~ref_mask & ~det_mask))
 
     precision = tp / (tp + fp) if (tp + fp) > 0 else (1.0 if np.sum(ref_mask) == 0 else 0.0)
     recall = tp / (tp + fn) if (tp + fn) > 0 else (1.0 if np.sum(ref_mask) == 0 else 0.0)
@@ -178,7 +177,6 @@ def test_vad_scenario_6_long_pauses_inside_sentence():
     audio[int(SR * 1.0) : int(SR * 3.0)] = generate_tone(440, 2.0, SR, 0.5)
     # Pause from 3.0 to 6.5s (3.5s silence)
     audio[int(SR * 6.5) : int(SR * 9.5)] = generate_tone(440, 3.0, SR, 0.5)
-    ref = [(1.0, 3.0), (6.5, 9.5)]
 
     detector = create_vad_detector(threshold_db=-30.0, min_speech_duration=0.3)
     detected = detector.detect(audio, SR)

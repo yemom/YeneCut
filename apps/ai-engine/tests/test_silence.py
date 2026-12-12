@@ -1,4 +1,5 @@
 import os
+
 os.environ["YENECUT_ENGINE_TOKEN"] = "test-token"
 
 from pathlib import Path
@@ -34,6 +35,23 @@ def test_health(client):
     response = client.get("/health")
     assert response.status_code == 200
     assert response.json()["status"] == "ok"
+
+
+def test_audio_analyze_runs_through_bounded_worker_pool(client, wav_file):
+    from app.core.security import authorize_media_path, clear_path_authorizations
+
+    clear_path_authorizations()
+    authorize_media_path(wav_file)
+    try:
+        response = client.post("/api/v1/audio/analyze", json={"source_path": str(wav_file)})
+        assert response.status_code == 200, response.text
+        data = response.json()
+        assert data["status"] == "completed"
+        assert data["duration"] > 0
+        assert data["sample_rate"] == 16000
+        assert data["samples"] > 0
+    finally:
+        clear_path_authorizations()
 
 
 def test_silence_detect_sync(client, wav_file):

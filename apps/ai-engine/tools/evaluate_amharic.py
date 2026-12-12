@@ -12,7 +12,7 @@ Provides:
 from __future__ import annotations
 
 import unicodedata
-from typing import Sequence
+from collections.abc import Sequence
 
 
 def compute_levenshtein_distance(seq1: Sequence[str], seq2: Sequence[str]) -> int:

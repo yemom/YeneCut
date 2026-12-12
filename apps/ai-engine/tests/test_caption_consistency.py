@@ -5,6 +5,7 @@ Tests for Canonical Caption & Premiere Transcript Consistency.
 from __future__ import annotations
 
 import json
+
 import pytest
 
 from app.core.exceptions import ValidationError

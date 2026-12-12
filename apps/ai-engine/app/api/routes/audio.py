@@ -3,15 +3,15 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends
 
 from app.config import settings
-from app.core.security import verify_token, validate_source_path
+from app.core.security import validate_source_path, verify_token
 from app.engines.audio.audio_loader import load_wav
 from app.engines.audio.audio_normalizer import prepare_audio
+from app.workers.jobs import job_manager
 
 router = APIRouter(dependencies=[Depends(verify_token)])
 
 
-@router.post("/audio/analyze")
-def analyze_audio(payload: dict) -> dict:
+def _analyze_audio_sync(payload: dict) -> dict:
     source_path = payload.get("source_path")
     source = validate_source_path(source_path, settings.max_upload_bytes)
     from app.engines.audio.audio_extractor import extract_audio
@@ -31,3 +31,10 @@ def analyze_audio(payload: dict) -> dict:
             audio_path.unlink(missing_ok=True)
         except Exception:
             pass
+
+
+@router.post("/audio/analyze")
+async def analyze_audio(payload: dict) -> dict:
+    # Run in the bounded worker pool so concurrent analyses cannot spawn
+    # unlimited FFmpeg/WAV-processing threads.
+    return await job_manager.run_blocking(_analyze_audio_sync, payload)

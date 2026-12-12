@@ -22,10 +22,12 @@ class Settings:
     temp_dir: Path = Path(os.getenv("YENECUT_TEMP_DIR", str(Path.home() / ".yenecut" / "tmp")))
     model_dir: Path = Path(os.getenv("YENECUT_MODEL_DIR", str(Path.home() / ".yenecut" / "models")))
     default_whisper_model: str = os.getenv("YENECUT_WHISPER_MODEL", "small")
+    vad_provider: str = os.getenv("YENECUT_VAD_PROVIDER", "auto")
     device: str = os.getenv("YENECUT_DEVICE", "cpu")
     compute_type: str = os.getenv("YENECUT_COMPUTE_TYPE", "int8")
     ffmpeg_path: str = os.getenv("YENECUT_FFMPEG_PATH", "ffmpeg")
     request_timeout_seconds: int = int(os.getenv("YENECUT_REQUEST_TIMEOUT", "3600"))
+    max_inference_concurrency: int = int(os.getenv("YENECUT_MAX_INFERENCE_CONCURRENCY", "1"))
 
     def ensure_dirs(self) -> None:
         self.temp_dir.mkdir(parents=True, exist_ok=True)

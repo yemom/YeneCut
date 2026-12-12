@@ -19,6 +19,9 @@ import {
   mapSilenceIntervalsToSequence,
   isPremiereAvailable,
   alignToFrame,
+  formatFrameRate,
+  resolveProjectBinSelection,
+  getSelectedProjectItem,
   ClipInfo,
 } from "./premiere.client";
 import { applySilenceCuts } from "./timeline.service";
@@ -62,7 +65,7 @@ const midrollClip: ClipInfo = {
 };
 
 /** A video-only clip (no linked audio) */
-const videoOnlyClip: ClipInfo = {
+const _videoOnlyClip: ClipInfo = {
   name: "Graphic_Overlay.mp4",
   mediaPath: "C:\\Media\\overlay.mp4",
   startInSequence: 0.0,
@@ -125,19 +128,19 @@ describe("mapSourceToSequenceTime", () => {
 describe("mapSilenceIntervalsToSequence - interview clip", () => {
   it("drops intervals entirely before sourceInPoint", () => {
     const intervals = [{ start: 0.0, end: 5.0 }];
-    const mapped = mapSilenceIntervalsToSequence(intervals, interviewClip);
+    const mapped = mapSilenceIntervalsToSequence(intervals, interviewClip, 25);
     expect(mapped.length).toBe(0);
   });
 
   it("drops intervals entirely after sourceOutPoint", () => {
     const intervals = [{ start: 85.0, end: 90.0 }];
-    const mapped = mapSilenceIntervalsToSequence(intervals, interviewClip);
+    const mapped = mapSilenceIntervalsToSequence(intervals, interviewClip, 25);
     expect(mapped.length).toBe(0);
   });
 
   it("maps an interval fully inside source range", () => {
     const intervals = [{ start: 12.0, end: 18.0 }];
-    const mapped = mapSilenceIntervalsToSequence(intervals, interviewClip);
+    const mapped = mapSilenceIntervalsToSequence(intervals, interviewClip, 25);
     expect(mapped.length).toBe(1);
     expect(mapped[0].start).toBeCloseTo(122.0, 2);
     expect(mapped[0].end).toBeCloseTo(128.0, 2);
@@ -145,7 +148,7 @@ describe("mapSilenceIntervalsToSequence - interview clip", () => {
 
   it("clamps an interval that extends beyond sourceOutPoint", () => {
     const intervals = [{ start: 65.0, end: 80.0 }];
-    const mapped = mapSilenceIntervalsToSequence(intervals, interviewClip);
+    const mapped = mapSilenceIntervalsToSequence(intervals, interviewClip, 25);
     expect(mapped.length).toBe(1);
     // Clamped to [65, 70] → [175, 180]
     expect(mapped[0].start).toBeCloseTo(175.0, 2);
@@ -154,7 +157,7 @@ describe("mapSilenceIntervalsToSequence - interview clip", () => {
 
   it("clamps an interval that starts before sourceInPoint", () => {
     const intervals = [{ start: 5.0, end: 20.0 }];
-    const mapped = mapSilenceIntervalsToSequence(intervals, interviewClip);
+    const mapped = mapSilenceIntervalsToSequence(intervals, interviewClip, 25);
     expect(mapped.length).toBe(1);
     // Clamped start to 10 → [10,20] in source → [120,130] in sequence
     expect(mapped[0].start).toBeCloseTo(120.0, 2);
@@ -168,7 +171,7 @@ describe("mapSilenceIntervalsToSequence - interview clip", () => {
       { start: 65.0, end: 80.0 },  // partial → [175, 180]
       { start: 85.0, end: 90.0 },  // after clip → dropped
     ];
-    const mapped = mapSilenceIntervalsToSequence(intervals, interviewClip);
+    const mapped = mapSilenceIntervalsToSequence(intervals, interviewClip, 25);
     expect(mapped.length).toBe(2);
     expect(mapped[0].start).toBeCloseTo(122.0, 1);
     expect(mapped[0].end).toBeCloseTo(128.0, 1);
@@ -181,7 +184,7 @@ describe("mapSilenceIntervalsToSequence - interview clip", () => {
       { start: 0.0, end: 9.9 },
       { start: 70.1, end: 100.0 },
     ];
-    const mapped = mapSilenceIntervalsToSequence(intervals, interviewClip);
+    const mapped = mapSilenceIntervalsToSequence(intervals, interviewClip, 25);
     expect(mapped.length).toBe(0);
   });
 });
@@ -198,8 +201,8 @@ describe("mapSilenceIntervalsToSequence - unrelated clip isolation", () => {
     // Source interval [5, 20] is inside the B-roll clip's source range [0, 60]
     // B-roll: source 0–60 → sequence 120–180, so offset = seqStart + (src - srcIn)
     const intervals = [{ start: 5.0, end: 20.0 }];
-    const mappedInterview = mapSilenceIntervalsToSequence(intervals, interviewClip);
-    const mappedBroll = mapSilenceIntervalsToSequence(intervals, brollClip);
+    const mappedInterview = mapSilenceIntervalsToSequence(intervals, interviewClip, 25);
+    const mappedBroll = mapSilenceIntervalsToSequence(intervals, brollClip, 25);
 
     // Both produce a result (interval is in both clips' source ranges)
     expect(mappedInterview.length).toBeGreaterThan(0);
@@ -217,26 +220,220 @@ describe("mapSilenceIntervalsToSequence - non-zero source in-point", () => {
     // Midroll: source 45–105 → sequence 300–360
     // Interval [50, 60] in source → offset [5, 15] → seq [305, 315]
     const intervals = [{ start: 50.0, end: 60.0 }];
-    const mapped = mapSilenceIntervalsToSequence(intervals, midrollClip);
+    const mapped = mapSilenceIntervalsToSequence(intervals, midrollClip, 25);
     expect(mapped.length).toBe(1);
     expect(mapped[0].start).toBeCloseTo(305.0, 2);
     expect(mapped[0].end).toBeCloseTo(315.0, 2);
   });
 });
 
+describe("mapSilenceIntervalsToSequence - frame-rate contract (Issue 2.1)", () => {
+  it("rejects zero/NaN frame rates instead of assuming 25 fps", () => {
+    expect(() => mapSilenceIntervalsToSequence([{ start: 1, end: 2 }], interviewClip, 0)).toThrow(
+      /Invalid sequence frame rate/
+    );
+    expect(() => mapSilenceIntervalsToSequence([{ start: 1, end: 2 }], interviewClip, NaN)).toThrow(
+      /Invalid sequence frame rate/
+    );
+  });
+
+  it("aligns mapped boundaries to the supplied NTSC frame rate, not 25 fps", () => {
+    const ntsc = 30000 / 1001; // 29.97002997...
+    const mapped = mapSilenceIntervalsToSequence([{ start: 12.0, end: 18.0 }], interviewClip, ntsc);
+    expect(mapped.length).toBe(1);
+    // 122s and 128s after source-in mapping, rounded to the NTSC frame grid.
+    expect(mapped[0].start).toBeCloseTo(Math.round(122 * ntsc) / ntsc, 6);
+    expect(mapped[0].end).toBeCloseTo(Math.round(128 * ntsc) / ntsc, 6);
+    // And the result differs from a 25 fps rounding for at least one boundary.
+    const at25 = mapSilenceIntervalsToSequence([{ start: 12.0, end: 18.0 }], interviewClip, 25);
+    expect(mapped[0].start).not.toBeCloseTo(at25[0].start, 6);
+  });
+});
+
+describe("formatFrameRate (display only)", () => {
+  it("formats full-precision values without feeding them back into math", () => {
+    expect(formatFrameRate("29.97002997002997")).toBe("29.97");
+    expect(formatFrameRate(23.976023976)).toBe("23.976");
+    expect(formatFrameRate(25)).toBe("25");
+  });
+
+  it("returns a placeholder for unknown values", () => {
+    expect(formatFrameRate("-")).toBe("-");
+    expect(formatFrameRate(null)).toBe("-");
+    expect(formatFrameRate(undefined)).toBe("-");
+    expect(formatFrameRate(0)).toBe("-");
+  });
+});
+
+// ─── Selected project item: timeline only, never a bin substitute ────────────
+
+describe("getSelectedProjectItem - no arbitrary Project Bin fallback", () => {
+  const MEDIA = 1;
+
+  function makeClip(id: string) {
+    return { __clipId: id, getContentType: async () => MEDIA };
+  }
+
+  function makePpro() {
+    return {
+      Constants: { ContentType: { MEDIA, SEQUENCE: 2 }, TrackItemType: { CLIP: 1 } },
+      ClipProjectItem: { cast: (item: any) => (item && item.__clipId ? item : null) },
+    };
+  }
+
+  function makeProject(trackItems: unknown[], binItems: unknown[]) {
+    return {
+      getActiveSequence: async () => ({
+        getVideoTrackCount: async () => 1,
+        getAudioTrackCount: async () => 0,
+        getVideoTrack: async () => ({ getTrackItems: () => trackItems }),
+      }),
+      getRootItem: async () => ({ getItems: async () => binItems }),
+    };
+  }
+
+  it("returns the ProjectItem of the selected timeline clip", async () => {
+    const selected = makeClip("selected");
+    const bin = makeClip("bin");
+    const project = makeProject(
+      [{ getIsSelected: async () => true, getProjectItem: async () => selected }],
+      [bin]
+    );
+    const result = await getSelectedProjectItem(project, true, makePpro());
+    expect(result).toBe(selected);
+  });
+
+  it("returns null when no timeline clip is selected, even if bin media exists", async () => {
+    const bin = makeClip("bin");
+    const project = makeProject(
+      [{ getIsSelected: async () => false, getProjectItem: async () => makeClip("other") }],
+      [bin]
+    );
+    const result = await getSelectedProjectItem(project, true, makePpro());
+    expect(result).toBeNull();
+  });
+
+  it("returns null when the selected timeline clip has no resolvable ProjectItem", async () => {
+    const project = makeProject(
+      [{ getIsSelected: async () => true, getProjectItem: async () => null }],
+      [makeClip("bin")]
+    );
+    const result = await getSelectedProjectItem(project, true, makePpro());
+    expect(result).toBeNull();
+  });
+});
+
+// ─── Explicit Project Bin workflow (Issue 2.2) ───────────────────────────────
+
+describe("resolveProjectBinSelection - explicit selection only", () => {
+  const MEDIA = 1;
+  const SEQUENCE = 2;
+
+  function clip(path: string | null, name = "clip.mp4") {
+    return {
+      __clip: true,
+      getContentType: async () => MEDIA,
+      getMediaFilePath: async () => path,
+      getName: async () => name,
+    };
+  }
+
+  function makePpro(selectionItems: unknown[], opts: { selectionFails?: boolean } = {}) {
+    return {
+      Constants: { ContentType: { MEDIA, SEQUENCE } },
+      ClipProjectItem: { cast: (item: any) => (item && item.__clip ? item : null) },
+      ProjectItemSelection: {
+        getSelection: async () => {
+          if (opts.selectionFails) throw new Error("panel unavailable");
+          return { getItems: async () => selectionItems };
+        },
+      },
+    };
+  }
+
+  function makeProject(binItems: unknown[]) {
+    return { getRootItem: async () => ({ getItems: async () => binItems }) };
+  }
+
+  it("uses the actual Project panel selection, not the first bin item", async () => {
+    const selected = clip("D:\\Media\\Selected.mp4", "Selected.mp4");
+    const other = clip("D:\\Media\\Other.mp4", "Other.mp4");
+    const result = await resolveProjectBinSelection(makeProject([other, selected]), makePpro([selected]));
+    expect(result.ok).toBe(true);
+    expect(result.mediaPath).toBe("D:\\Media\\Selected.mp4");
+    expect(result.name).toBe("Selected.mp4");
+  });
+
+  it("refuses to guess when multiple bin items exist and nothing is selected", async () => {
+    const result = await resolveProjectBinSelection(
+      makeProject([clip("D:\\A.mp4"), clip("D:\\B.mp4")]),
+      makePpro([])
+    );
+    expect(result.ok).toBe(false);
+    expect(result.mediaPath).toBe("");
+    expect(result.reason).toContain("2 media items");
+  });
+
+  it("auto-picks only when the bin contains exactly one media item", async () => {
+    const result = await resolveProjectBinSelection(makeProject([clip("D:\\Only.mp4")]), makePpro([]));
+    expect(result.ok).toBe(true);
+    expect(result.mediaPath).toBe("D:\\Only.mp4");
+  });
+
+  it("refuses ambiguous multi-item selection", async () => {
+    const result = await resolveProjectBinSelection(
+      makeProject([clip("D:\\A.mp4")]),
+      makePpro([clip("D:\\A.mp4"), clip("D:\\B.mp4")])
+    );
+    expect(result.ok).toBe(false);
+    expect(result.reason).toContain("exactly one");
+  });
+
+  it("returns a clear reason when the Project panel selection cannot be read", async () => {
+    const result = await resolveProjectBinSelection(
+      makeProject([]),
+      makePpro([], { selectionFails: true })
+    );
+    expect(result.ok).toBe(false);
+    expect(result.reason).toContain("Could not read Project panel selection");
+  });
+
+  it("ignores selected items without a media path", async () => {
+    const result = await resolveProjectBinSelection(makeProject([]), makePpro([clip(null)]));
+    expect(result.ok).toBe(false);
+    expect(result.reason).toContain("No media items");
+  });
+});
+
 // ─── alignToFrame ─────────────────────────────────────────────────────────────
 
 describe("alignToFrame", () => {
-  it("falls back gracefully when ppro is null", () => {
-    // null ppro → catch branch → rounds to nearest millisecond
-    const result = alignToFrame(null, 1.5003, null);
-    expect(typeof result).toBe("number");
-    expect(result).toBeCloseTo(1.5, 2);
+  it("throws instead of silently rounding to milliseconds when ppro is null", () => {
+    expect(() => alignToFrame(null, 1.5003, null)).toThrow(/TickTime API is unavailable/);
   });
 
-  it("falls back gracefully when ppro is an empty object (no TickTime)", () => {
-    const result = alignToFrame({}, 2.9999, {});
-    expect(typeof result).toBe("number");
+  it("throws instead of silently rounding to milliseconds when TickTime is missing", () => {
+    expect(() => alignToFrame({}, 2.9999, {})).toThrow(/TickTime API is unavailable/);
+  });
+
+  it("throws when the frame rate is missing", () => {
+    const ppro = {
+      TickTime: {
+        createWithSeconds: (s: number) => ({ alignToNearestFrame: () => ({ seconds: s }) }),
+      },
+    };
+    expect(() => alignToFrame(ppro, 2.9999, null)).toThrow(/frame rate is unavailable/);
+  });
+
+  it("uses the host TickTime API when available", () => {
+    const ppro = {
+      TickTime: {
+        createWithSeconds: (s: number) => ({
+          alignToNearestFrame: () => ({ seconds: Math.round(s * 25) / 25 }),
+        }),
+      },
+    };
+    expect(alignToFrame(ppro, 1.021, {})).toBeCloseTo(1.04, 5);
   });
 
   /**
@@ -247,10 +444,11 @@ describe("alignToFrame", () => {
    * The live-integration test must be performed inside Premiere.
    */
   it("documents expected live-Premiere behavior for 23.976 fps (integration note)", () => {
-    // 23.976 fps: ticksPerFrame = 1062400 (from Adobe internal tick clock 254016000 ticks/sec)
-    // 1.0s at 23.976 → aligns to nearest 1/23.976 boundary
-    // We only test the fallback here — live behavior requires Premiere.
-    expect(true).toBe(true); // Placeholder — see docs/validation/RELEASE_VALIDATION_REPORT.md
+    // 23.976 fps: ticksPerFrame = 10594584000
+    // (Adobe tick clock 254016000000 ticks/sec × 1001 / 24000)
+    // 1.0s at 23.976 → aligns to the nearest frame boundary.
+    // Live behavior requires Premiere Pro; see docs/testing/PREMIERE_PRO_VALIDATION_PLAN.md (LIV-07).
+    expect(true).toBe(true);
   });
 });
 
@@ -260,9 +458,9 @@ describe("Frame rate reference values (documentation)", () => {
   /**
    * These tests document the expected tick values for each supported frame rate.
    * They serve as a reference for integration testing inside Premiere.
-   * Tick clock: 254016000 ticks per second (Adobe internal constant).
+   * Tick clock: 254016000000 ticks per second (Adobe internal constant).
    */
-  const TICK_CLOCK = 254016000;
+  const TICK_CLOCK = 254_016_000_000;
   const supportedFrameRates = [
     { label: "23.976", tpf: Math.round(TICK_CLOCK / 23.976) },
     { label: "24",     tpf: TICK_CLOCK / 24 },
